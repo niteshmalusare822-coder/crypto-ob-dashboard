@@ -8,14 +8,22 @@ import scanner
 
 app = Flask(__name__, static_folder=None)
 
+import os
 import logging
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+bind = f"0.0.0.0:{os.environ.get('PORT', '10000')}"
+workers = 1
+threads = 4
+timeout = 120
 
-logger.info("Starting crypto zone scanner...")
-scanner.start_background()
-logger.info("Crypto zone scanner start requested.")
+logger = logging.getLogger("gunicorn.error")
+
+def post_worker_init(worker):
+    import scanner
+
+    logger.info("Starting scanner after Gunicorn worker initialization...")
+    scanner.start_background()
+    logger.info("Scanner background thread started.")
 
 
 def _filtered(rows):
