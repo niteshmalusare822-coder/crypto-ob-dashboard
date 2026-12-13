@@ -1,11 +1,12 @@
 import os
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, request
 
 import config as C
+import frontend
 import scanner
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
 
 if not os.environ.get("DISABLE_SCANNER"):
     scanner.start_background()
@@ -32,7 +33,18 @@ def _filtered(rows):
 
 @app.get("/")
 def index():
-    return render_template("index.html", symbols=C.SYMBOLS, timeframes=C.TIMEFRAMES)
+    return Response(frontend.render_index(len(C.SYMBOLS), C.TIMEFRAMES),
+                    mimetype="text/html")
+
+
+@app.get("/static/app.js")
+def app_js():
+    return Response(frontend.APP_JS, mimetype="application/javascript")
+
+
+@app.get("/static/style.css")
+def style_css():
+    return Response(frontend.STYLE_CSS, mimetype="text/css")
 
 
 @app.get("/api/health")
