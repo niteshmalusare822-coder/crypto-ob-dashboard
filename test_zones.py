@@ -23,7 +23,9 @@ def synth(bars, minutes, seed=1):
         "volume": rng.uniform(100, 1000, bars)})
 
 
-FRAMES = {("15m", s): synth(800, 15, s) for s in range(1, 6)}
+# Include all three strategy timeframes: 1H bias, 15M setup, 5M execution.
+FRAMES = {("5m", s): synth(1200, 5, s) for s in range(1, 6)}
+FRAMES.update({("15m", s): synth(800, 15, s) for s in range(1, 6)})
 FRAMES.update({("1h", s): synth(600, 60, s) for s in range(1, 6)})
 
 
@@ -36,14 +38,17 @@ def all_zones(**kw):
 
 def test_config_matches_the_data_layer():
     assert set(C.SYMBOLS) <= set(D.PAIR_MAP)
-    assert set(C.TIMEFRAMES) <= set(Z.TF_MINUTES) and set(C.TIMEFRAMES) <= set(D.TF_SECONDS)
-    assert "4h" not in C.TIMEFRAMES and len(C.SYMBOLS) == 17
+    assert set(C.TIMEFRAMES) <= set(Z.TF_MINUTES)
+    assert set(C.TIMEFRAMES) <= set(D.TF_SECONDS)
+    assert {"1h", "15m", "5m"} <= set(C.TIMEFRAMES)
+    assert len(C.SYMBOLS) == 17
 
 
 def test_zones_are_produced_and_well_formed():
     zs = all_zones()
     assert len(zs) > 20, "gates should be loose enough to see zones"
     for z in zs:
+        assert z["timeframe"] in {"1h", "15m", "5m"}
         assert z["kind"] in ("OB", "FVG", "OB+FVG")
         assert z["status"] in ("ACTIVE", "MITIGATED", "EXPIRED")
         assert z["zone_low"] < z["zone_high"]
@@ -52,7 +57,8 @@ def test_zones_are_produced_and_well_formed():
             assert z["stop"] < z["zone_low"]
         else:
             assert z["stop"] > z["zone_high"]
-        assert z["distance_pct"] >= 0 and (z["in_zone"] == (z["distance_pct"] == 0))
+        assert z["distance_pct"] >= 0
+        assert z["in_zone"] == (z["distance_pct"] == 0)
         assert (z["kind"] == "OB+FVG") == z["has_fvg"] or z["kind"] == "FVG"
 
 
@@ -62,15 +68,15 @@ def test_both_directions_and_all_three_kinds_appear():
     assert {"OB", "FVG"} <= {z["kind"] for z in zs}
 
 
-def test_1h_zones_use_a_one_hour_bar():
-    for (tf, seed), df in FRAMES.items():
-        if tf != "1h":
-            continue
-        for z in Z.detect_zones(df, "ETH", "1h", keep_inactive=50):
-            c = pd.Timestamp(z["confirmed_at"])
-            assert c.minute == 0, "confirmed_at must fall on an hour boundary"
-            e = pd.Timestamp(z["expires_at"]) - c
-            assert e % pd.Timedelta(hours=1) == pd.Timedelta(0)
+@pytest.mark.parametrize("tf,minutes", [("5m", 5), ("15m", 15), ("1h", 60)])
+def test_timeframe_confirmation_and_expiry_match_bar_size(tf, minutes):
+    for seed in range(1, 6):
+        df = FRAMES[(tf, seed)]
+        for z in Z.detect_zones(df, "ETH", tf, keep_inactive=50):
+            confirmed = pd.Timestamp(z["confirmed_at"])
+            assert confirmed.minute % minutes == 0
+            expiry = pd.Timestamp(z["expires_at"]) - confirmed
+            assert expiry % pd.Timedelta(minutes=minutes) == pd.Timedelta(0)
 
 
 def test_detection_is_causal():
@@ -89,6 +95,7 @@ def test_detection_is_causal():
 
 
 def test_short_frames_return_nothing():
+    assert Z.detect_zones(FRAMES[("5m", 1)].iloc[:30], "ETH", "5m") == []
     assert Z.detect_zones(FRAMES[("15m", 1)].iloc[:30], "ETH", "15m") == []
 
 
@@ -108,7 +115,7 @@ def test_api_filters_and_symbol_route(monkeypatch):
          "status": "ACTIVE", "near": True},
         {"symbol": "BTC", "timeframe": "15m", "kind": "FVG", "direction": "BEARISH",
          "status": "EXPIRED", "near": False},
-        {"symbol": "ETH", "timeframe": "1h", "kind": "OB+FVG", "direction": "BEARISH",
+        {"symbol": "ETH", "timeframe": "5m", "kind": "OB+FVG", "direction": "BEARISH",
          "status": "ACTIVE", "near": False},
     ]
     snap = {"zones": rows, "errors": [], "updated_at": "2026-01-01T00:00:00Z",
@@ -117,7 +124,8 @@ def test_api_filters_and_symbol_route(monkeypatch):
     c = A.app.test_client()
     j = c.get("/api/zones?kind=ob%2Bfvg").get_json()
     assert j["count"] == 1 and j["results"][0]["symbol"] == "ETH"
-    assert c.get("/api/zones?status=active&tf=1h").get_json()["count"] == 2
+    assert c.get("/api/zones?status=active&tf=1h").get_json()["count"] == 1
+    assert c.get("/api/zones?status=active&tf=5m").get_json()["count"] == 1
     assert c.get("/api/zones").get_json()["counts"] == {"active": 2, "ob_fvg": 1, "near": 1}
     assert c.get("/api/zones/BTC").get_json()["count"] == 2
     assert c.get("/api/zones/BTC%2FUSDT").get_json()["count"] == 2
@@ -130,10 +138,11 @@ def test_api_filters_and_symbol_route(monkeypatch):
 
 def test_scanner_full_cycle_with_fake_exchange(monkeypatch):
     import scanner as S
+
     def fake_fetch(symbol, timeframe):
         seed = abs(hash(symbol)) % 5 + 1
-        df = FRAMES[(timeframe, seed)]
-        return df, "fake"
+        return FRAMES[(timeframe, seed)], "fake"
+
     monkeypatch.setattr(S, "fetch_closed", fake_fetch)
     S.scan_all()
     snap = S.snapshot()
@@ -141,14 +150,17 @@ def test_scanner_full_cycle_with_fake_exchange(monkeypatch):
     assert len(snap["sources"]) == len(C.SYMBOLS) * len(C.TIMEFRAMES)
     assert any(z["status"] == "ACTIVE" for z in snap["zones"])
     assert {z["symbol"] for z in snap["zones"]} <= set(C.SYMBOLS)
+    assert {z["timeframe"] for z in snap["zones"]} <= {"1h", "15m", "5m"}
 
 
 def test_scanner_reports_a_failing_symbol_without_stopping(monkeypatch):
     import scanner as S
+
     def flaky(symbol, timeframe):
         if symbol == "BTC":
             raise RuntimeError("venue down")
         return FRAMES[(timeframe, 1)], "fake"
+
     monkeypatch.setattr(S, "fetch_closed", flaky)
     S.scan_all()
     snap = S.snapshot()
@@ -162,8 +174,10 @@ def test_frontend_is_served_without_template_or_static_files():
     c = A.app.test_client()
     page = c.get("/").get_data(as_text=True)
     assert "__SYMBOL_COUNT__" not in page and "__TF_OPTIONS__" not in page
-    assert "<option>1h</option>" in page and "<option>15m</option>" in page
+    assert "<option>1h</option>" in page
+    assert "<option>15m</option>" in page
+    assert "<option>5m</option>" in page
     assert "/static/app.js" in page and "/static/style.css" in page
     assert c.get("/static/app.js").mimetype == "application/javascript"
     assert c.get("/static/style.css").mimetype == "text/css"
-    assert "fetch(\"/api/zones\"" in F.APP_JS
+    assert 'fetch("/api/zones"' in F.APP_JS
