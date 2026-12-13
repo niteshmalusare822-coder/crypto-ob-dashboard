@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crypto OB + FVG Zones</title>
+  <link rel="stylesheet" href="/static/style.css?v=1">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Crypto OB + FVG Zones</h1>
+    <p>Order Block and Fair Value Gap zones · 1H / 15M · {{ symbols|length }} coins</p>
+  </div>
+  <span id="health">Connecting…</span>
+</header>
+<main>
+  <section class="stats">
+    <div><small>Active zones</small><b id="c-active">—</b></div>
+    <div><small>Active OB + FVG</small><b id="c-obfvg">—</b></div>
+    <div><small>Price in / near zone</small><b id="c-near">—</b></div>
+    <div><small>Updated</small><b id="updated">—</b></div>
+  </section>
+  <section class="toolbar">
+    <input id="search" placeholder="Search coin e.g. BTC">
+    <select id="kind"><option value="">All types</option><option>OB+FVG</option><option>OB</option><option>FVG</option></select>
+    <select id="tf"><option value="">All timeframes</option>{% for t in timeframes %}<option>{{ t }}</option>{% endfor %}</select>
+    <select id="direction"><option value="">Both directions</option><option>BULLISH</option><option>BEARISH</option></select>
+    <select id="status"><option>ACTIVE</option><option value="">All statuses</option><option>MITIGATED</option><option>EXPIRED</option></select>
+    <label class="chk"><input type="checkbox" id="onlynear"> near price only</label>
+    <button id="refresh">Refresh</button>
+  </section>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Coin</th><th>TF</th><th>Type</th><th>Direction</th><th>Zone low</th><th>Zone high</th><th>Entry (50%)</th><th>Stop</th><th>Price</th><th>Distance</th><th>Age</th><th>Status</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="12">Loading zones…</td></tr></tbody>
+    </table>
+  </div>
+  <p class="note">Zones are detected from closed public candles. A zone is a point of interest, not a trade instruction, and no orders are placed. "Entry" is the middle of the zone and "Stop" sits beyond the zone wick; both are planning levels only.</p>
+</main>
+<script src="/static/app.js?v=1"></script>
+</body>
+</html>
