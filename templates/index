@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crypto OB Intelligence</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header><div><h1>Crypto OB Intelligence</h1><p>Multi-timeframe Order Block monitor · 4H / 1H / 15M</p></div><span id="health">Connecting…</span></header>
+<main>
+  <section class="stats"><div><small>Tracked coins</small><b>17</b></div><div><small>Timeframes</small><b>3</b></div><div><small>OB candidates</small><b id="count">—</b></div><div><small>Updated</small><b id="updated">—</b></div></section>
+  <section class="toolbar"><input id="search" placeholder="Search coin e.g. BTC/USDT"><select id="direction"><option value="">All directions</option><option>BULLISH</option><option>BEARISH</option></select><select id="status"><option value="">All statuses</option><option>FRESH</option><option>MITIGATED</option><option>INVALID</option></select><button id="refresh">Refresh</button></section>
+  <div class="table-wrap"><table><thead><tr><th>Coin</th><th>TF</th><th>Direction</th><th>OB Low</th><th>OB High</th><th>Status</th><th>Age</th><th>Quality</th></tr></thead><tbody id="rows"><tr><td colspan="8">Loading public market data…</td></tr></tbody></table></div>
+  <p class="note">OB zones are heuristic candidates derived from public OHLCV data. They are not verified institutional orders or trade instructions. No orders are placed.</p>
+</main><script src="/static/app.js"></script>
+</body></html>
