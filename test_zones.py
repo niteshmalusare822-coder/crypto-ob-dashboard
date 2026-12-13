@@ -154,3 +154,16 @@ def test_scanner_reports_a_failing_symbol_without_stopping(monkeypatch):
     snap = S.snapshot()
     assert {e["symbol"] for e in snap["errors"]} == {"BTC"}
     assert snap["zones"], "other symbols must still be reported"
+
+
+def test_frontend_is_served_without_template_or_static_files():
+    import app as A
+    import frontend as F
+    c = A.app.test_client()
+    page = c.get("/").get_data(as_text=True)
+    assert "__SYMBOL_COUNT__" not in page and "__TF_OPTIONS__" not in page
+    assert "<option>1h</option>" in page and "<option>15m</option>" in page
+    assert "/static/app.js" in page and "/static/style.css" in page
+    assert c.get("/static/app.js").mimetype == "application/javascript"
+    assert c.get("/static/style.css").mimetype == "text/css"
+    assert "fetch(\"/api/zones\"" in F.APP_JS
