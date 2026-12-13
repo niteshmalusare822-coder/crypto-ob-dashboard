@@ -1,0 +1,59 @@
+const rows = document.getElementById("rows");
+const ids = ["search", "kind", "tf", "direction", "status", "onlynear"];
+let data = [];
+
+const px = n => (n === null || n === undefined || isNaN(n)) ? "—"
+  : Number(n).toLocaleString("en-US", { maximumSignificantDigits: 7 });
+
+function render() {
+  const q = document.getElementById("search").value.trim().toUpperCase();
+  const f = id => document.getElementById(id).value;
+  const near = document.getElementById("onlynear").checked;
+  const list = data.filter(x =>
+    (!q || x.symbol.includes(q)) &&
+    (!f("kind") || x.kind === f("kind")) &&
+    (!f("tf") || x.timeframe === f("tf")) &&
+    (!f("direction") || x.direction === f("direction")) &&
+    (!f("status") || x.status === f("status")) &&
+    (!near || x.near));
+  rows.innerHTML = list.length ? list.map(x => `
+    <tr class="${x.in_zone ? "inzone" : ""}">
+      <td>${x.symbol}</td><td>${x.timeframe}</td>
+      <td><span class="pill k-${x.kind.replace("+", "")}">${x.kind}</span></td>
+      <td class="${x.direction}">${x.direction}</td>
+      <td>${px(x.zone_low)}</td><td>${px(x.zone_high)}</td>
+      <td>${px(x.entry)}</td><td>${px(x.stop)}</td><td>${px(x.price)}</td>
+      <td>${x.in_zone ? "IN ZONE" : x.distance_pct + "%"}</td>
+      <td>${x.age_bars}</td>
+      <td><span class="pill">${x.status}${x.retested ? " · retested" : ""}</span></td>
+    </tr>`).join("")
+    : '<tr><td colspan="12">No zones match these filters.</td></tr>';
+}
+
+async function load() {
+  const health = document.getElementById("health");
+  health.textContent = "Loading…";
+  try {
+    const r = await fetch("/api/zones", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    data = j.results || [];
+    document.getElementById("c-active").textContent = j.counts.active;
+    document.getElementById("c-obfvg").textContent = j.counts.ob_fvg;
+    document.getElementById("c-near").textContent = j.counts.near;
+    document.getElementById("updated").textContent = j.updated_at
+      ? new Date(j.updated_at).toLocaleTimeString() : "scanning…";
+    health.textContent = j.warming ? "First scan running…"
+      : (j.errors && j.errors.length ? `Partial · ${j.errors.length} data errors` : "Online");
+    render();
+    if (j.warming) setTimeout(load, 5000);
+  } catch (e) {
+    health.textContent = "API error";
+    rows.innerHTML = `<tr><td colspan="12">${e.message}</td></tr>`;
+  }
+}
+
+ids.forEach(id => document.getElementById(id).addEventListener("input", render));
+document.getElementById("refresh").addEventListener("click", load);
+load();
+setInterval(load, 60000);
