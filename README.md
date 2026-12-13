@@ -8,6 +8,7 @@ zones are and where price is relative to them.
 * `poi_factors.py` and `data.py` are copied unchanged from the btc-eth-smc repository.
 * `zones.py` holds the OB/FVG detection copied from btc-eth-smc `mtf_engine.find_setups`. One edit: the
   bar length is read from the timeframe instead of being fixed at 15M, so the same code runs on 1H.
+* The page, script and stylesheet live in `frontend.py` (files named .html/.js/.css lost their extension on upload).
 * Candles: CoinDCX first, then Bybit, OKX, Gate.io (same order as btc-eth-smc).
 
 ## Zone types
