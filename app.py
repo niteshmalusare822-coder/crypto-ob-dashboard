@@ -8,8 +8,14 @@ import scanner
 
 app = Flask(__name__, static_folder=None)
 
-if not os.environ.get("DISABLE_SCANNER"):
-    scanner.start_background()
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+logger.info("Starting crypto zone scanner...")
+scanner.start_background()
+logger.info("Crypto zone scanner start requested.")
 
 
 def _filtered(rows):
