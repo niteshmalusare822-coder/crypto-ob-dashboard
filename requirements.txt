@@ -1,0 +1,6 @@
+flask>=3.0,<4
+gunicorn>=22,<24
+numpy>=1.26
+pandas>=2.2
+requests>=2.32
+ccxt>=4.3,<5
