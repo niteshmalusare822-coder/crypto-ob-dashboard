@@ -2,8 +2,9 @@
 
 The frontend stays in this module because the deployment serves these strings
 through app.py. Existing filters, zone columns, API paths and render_index()
-contract are preserved. The trade-plan columns read the optional `trade` object
-attached to 15M rows by the scanner; without that backend field they show WAIT.
+contract are preserved. Trade-plan columns read the optional `trade` object
+attached to 15M rows by the scanner. PLANNED shows 15M planning levels while
+READY shows confirmed 5M trigger levels; WAIT shows the relevant blockers.
 """
 
 INDEX_HTML = r"""<!doctype html>
@@ -44,7 +45,7 @@ INDEX_HTML = r"""<!doctype html>
       <thead><tr>
         <th>Coin</th><th>TF</th><th>Type</th><th>Direction</th>
         <th>Zone low</th><th>Zone high</th><th>Zone entry</th><th>Zone stop</th>
-        <th>5M Entry</th><th>5M SL</th><th>TP1</th><th>TP2</th><th>TP3</th>
+        <th>Plan / 5M Entry</th><th>Plan / 5M SL</th><th>TP1</th><th>TP2</th><th>TP3</th>
         <th>Price</th><th>Distance</th><th>Age</th><th>Zone status</th><th>Trade state / blocker</th>
       </tr></thead>
       <tbody id="rows"><tr><td colspan="18">Loading zones…</td></tr></tbody>
@@ -53,10 +54,11 @@ INDEX_HTML = r"""<!doctype html>
   <p class="note">
     Strategy flow: 1H determines directional bias, 15M defines the OB/FVG setup,
     and a same-direction 5M zone near the 15M setup is used as the entry trigger.
-    Entry and SL shown in the trade columns come from the 5M trigger. TP1–TP3
-    prefer valid opposing active 1H/15M OB/FVG zones, then use 1R/2R/3R fallback
-    levels where valid. WAIT means the 5M confirmation or another required
-    condition is missing. These are planning levels only; no orders are placed.
+    PLANNED entry/SL/TP levels are estimated from the 15M setup while waiting
+    for 5M confirmation. READY entry/SL levels come from the confirmed 5M trigger.
+    TP1–TP3 prefer valid opposing active 1H/15M OB/FVG zones, then use 1R/2R/3R
+    fallback levels where valid. WAIT means the 1H bias, setup, or another required
+    condition is missing or conflicting. These are planning levels only; no orders are placed.
   </p>
 </main>
 <script src="/static/app.js?v=3"></script>
