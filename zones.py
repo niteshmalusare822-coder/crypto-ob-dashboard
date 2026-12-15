@@ -489,10 +489,16 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
     for s in setups:
         if s.confirmed_ts > asof:
             continue
+        # Price ने zone च्या दिशेने पार केलं का ते तपासा
+        bull = (s.side == "bull")
+        passed = (price > top and bull) or (price < bottom and not bull)
+
         if s.dead_ts is not None and s.dead_ts <= asof:
             status = "MITIGATED"
         elif s.expires_ts < asof:
             status = "EXPIRED"
+        elif passed:
+            status = "PASSED"  # नवीन: आधीच profit घेतलेला zone
         else:
             status = "ACTIVE"
         top, bottom = float(s.zone_top), float(s.zone_bottom)
