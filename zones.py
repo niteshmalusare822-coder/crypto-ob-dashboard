@@ -480,28 +480,43 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
     p = {**(p or PARAMS), "tf": timeframe}
     if df is None or len(df) < 60:
         return []
+    if timeframe not in TF_MINUTES:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
     setups, _ = find_setups(df, p)
     bar = pd.Timedelta(minutes=TF_MINUTES[timeframe])
     asof = _ts(df["ts"]).iat[-1] + bar
     price = float(df["close"].iat[-1])
+    # A non-positive/non-finite market price cannot produce a meaningful
+    # distance percentage and would otherwise cause division-by-zero/NaN.
+    if not np.isfinite(price) or price <= 0:
+        return []
+    if not np.isfinite(float(near_pct)) or near_pct < 0:
+        raise ValueError("near_pct must be a finite, non-negative percentage")
 
     rows = []
     for s in setups:
         if s.confirmed_ts > asof:
             continue
-        # Price ने zone च्या दिशेने पार केलं का ते तपासा
+        # Resolve zone bounds before calculating status. Referencing top/bottom
+        # before assignment previously raised UnboundLocalError for every setup.
+        top, bottom = float(s.zone_top), float(s.zone_bottom)
+        if not (np.isfinite(top) and np.isfinite(bottom)):
+            continue
+        # Normalize bounds defensively; inside/distance calculations assume
+        # zone_high >= zone_low.
+        if top < bottom:
+            top, bottom = bottom, top
         bull = (s.side == "bull")
-        passed = (price > top and bull) or (price < bottom and not bull)
+        passed = (price > top) if bull else (price < bottom)
 
         if s.dead_ts is not None and s.dead_ts <= asof:
             status = "MITIGATED"
         elif s.expires_ts < asof:
             status = "EXPIRED"
         elif passed:
-            status = "PASSED"  # नवीन: आधीच profit घेतलेला zone
+            status = "PASSED"
         else:
             status = "ACTIVE"
-        top, bottom = float(s.zone_top), float(s.zone_bottom)
         inside = bottom <= price <= top
         dist = 0.0 if inside else min(abs(price - top), abs(price - bottom)) / price * 100.0
         rows.append({
