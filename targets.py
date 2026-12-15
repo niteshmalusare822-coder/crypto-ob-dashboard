@@ -159,6 +159,21 @@ def build_trade_plans(rows, trade_config=None):
                 "entry_source": "5M zone edge",
             }
 
+            # FIX: 5M trigger नसला तरी 15M zone वरून PLANNED entry/SL/TP दाखवा
+            if not blockers:
+                pe = float(setup.get("entry", 0))
+                ps = float(setup.get("stop", 0))
+                if pe > 0 and ps > 0:
+                    pt, pm = _hybrid_targets(side, pe, ps, all_zones, fallback_r, max_targets)
+                    plan.update({
+                        "state": "PLANNED",
+                        "entry": round(pe, 10),
+                        "stop": round(ps, 10),
+                        "targets": pt,
+                        "target_method": pm,
+                        "entry_source": "15M zone edge (PLANNED)"
+                    })
+
             if not blockers and trigger:
                 entry = float(trigger["entry"])
                 stop = float(trigger["stop"])
