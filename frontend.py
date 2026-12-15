@@ -36,7 +36,7 @@ INDEX_HTML = r"""<!doctype html>
     <select id="tf"><option value="">All timeframes</option>__TF_OPTIONS__</select>
     <select id="direction"><option value="">Both directions</option><option>BULLISH</option><option>BEARISH</option></select>
     <select id="status"><option>ACTIVE</option><option value="">All statuses</option><option>MITIGATED</option><option>EXPIRED</option></select>
-    <label class="chk"><input type="checkbox" id="onlynear"> near price only</label>
+    <label class="chk"><input type="checkbox" id="onlynear" checked> near price only</label>
     <button id="refresh">Refresh</button>
   </section>
   <div class="table-wrap">
@@ -73,6 +73,7 @@ const px = n => (n === null || n === undefined || typeof n === "object" || isNaN
 
 function tradeState(t) {
   if (!t) return "WAIT · plan unavailable";
+  if (t.state === "PLANNED") return "PLANNED · Waiting 5M trigger";
   if (t.state !== "READY") {
     const blockers = Array.isArray(t.blockers) ? t.blockers.join(", ") : "";
     return "WAIT" + (blockers ? " · " + blockers : "");
