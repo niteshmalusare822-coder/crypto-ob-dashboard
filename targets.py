@@ -159,37 +159,66 @@ def build_trade_plans(rows, trade_config=None):
                 "entry_source": "5M zone edge",
             }
 
-            # FIX: 5M trigger नसला तरी 15M zone वरून PLANNED entry/SL/TP दाखवा
-            if not blockers:
-                pe = float(setup.get("entry", 0))
-                ps = float(setup.get("stop", 0))
-                if pe > 0 and ps > 0:
-                    pt, pm = _hybrid_targets(side, pe, ps, all_zones, fallback_r, max_targets)
+            # 15M setup levels are informational until a valid 5M trigger appears.
+            # Missing 5M confirmation must not hide an otherwise valid PLANNED setup.
+            pe = setup.get("entry")
+            ps = setup.get("stop")
+            planned_valid = False
+            if _finite_positive(pe) and _finite_positive(ps):
+                pe, ps = float(pe), float(ps)
+                planned_risk_ok = ps < pe if side == "BUY" else ps > pe
+                if planned_risk_ok:
+                    pt, pm = _hybrid_targets(
+                        side, pe, ps, all_zones, fallback_r, max_targets
+                    )
                     plan.update({
-                        "state": "PLANNED",
                         "entry": round(pe, 10),
                         "stop": round(ps, 10),
                         "targets": pt,
                         "target_method": pm,
-                        "entry_source": "15M zone edge (PLANNED)"
+                        "entry_source": "15M zone edge (PLANNED)",
                     })
-
-            if not blockers and trigger:
-                entry = float(trigger["entry"])
-                stop = float(trigger["stop"])
-                correct_risk = stop < entry if side == "BUY" else stop > entry
-                if not (_finite_positive(entry) and _finite_positive(stop) and correct_risk):
-                    plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
+                    planned_valid = True
                 else:
-                    targets, method = _hybrid_targets(
-                        side, entry, stop, all_zones, fallback_r, max_targets)
-                    plan.update({
-                        "state": "READY",
-                        "entry": round(entry, 10),
-                        "stop": round(stop, 10),
-                        "targets": targets,
-                        "target_method": method,
-                    })
+                    plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
+            else:
+                plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
+
+            # Ignore only the missing-trigger blocker when deciding whether the
+            # 1H bias permits planning. HTF/setup conflicts always remain WAIT.
+            bias_blockers = [
+                b for b in blockers if b != "WAITING_5M_CONFIRMATION"
+            ]
+
+            if bias_blockers:
+                plan["state"] = "WAIT"
+            elif trigger:
+                entry = trigger.get("entry")
+                stop = trigger.get("stop")
+                if not (_finite_positive(entry) and _finite_positive(stop)):
+                    plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
+                    plan["state"] = "PLANNED" if planned_valid else "WAIT"
+                else:
+                    entry, stop = float(entry), float(stop)
+                    correct_risk = stop < entry if side == "BUY" else stop > entry
+                    if not correct_risk:
+                        plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
+                        plan["state"] = "PLANNED" if planned_valid else "WAIT"
+                    else:
+                        targets, method = _hybrid_targets(
+                            side, entry, stop, all_zones, fallback_r, max_targets
+                        )
+                        plan.update({
+                            "state": "READY",
+                            "entry": round(entry, 10),
+                            "stop": round(stop, 10),
+                            "targets": targets,
+                            "target_method": method,
+                            "entry_source": "5M zone edge",
+                        })
+            else:
+                plan["state"] = "PLANNED" if planned_valid else "WAIT"
+
             key = (symbol, setup.get("confirmed_at"))
             plans[key] = plan
     return plans
