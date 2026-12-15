@@ -14,8 +14,8 @@ KEEP_INACTIVE = 5
 NEAR_PCT = 0.5
 
 PARAMS = {
-    "swing_left": 1,
-    "swing_right": 1,
+    "swing_left": 2,
+    "swing_right": 2,
     "body_pct": 0.85,
     "calib_window": 500,
     "max_age": int(os.environ.get("MAX_AGE_BARS", 24)),
@@ -45,7 +45,7 @@ TRADE_CONFIG = {
     "entry_timeframe": "5m",
     "setup_timeframe": "15m",
     "bias_timeframe": "1h",
-    "near_zone_pct": 0.15,
+    "near_zone_pct": 0.40,
     "fallback_r": [1.0, 2.0, 3.0],
     "max_targets": 3,
 }
