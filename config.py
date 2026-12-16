@@ -49,3 +49,17 @@ TRADE_CONFIG = {
     "fallback_r": [1.0, 2.0, 3.0],
     "max_targets": 3,
 }
+
+# config.py च्या शेवटी हे ॲड करा
+
+# Goldman Rule Configuration
+TRADE_CONFIG = {
+    "risk_percent": 0.01,       # 1% Risk per trade
+    "reward_ratio": 2.0,        # 1:2 Risk to Reward Ratio
+    "default_account_balance": 1000, # Default capital for calculation (User can change this later)
+    "buffer_percent": 0.10,     # 10% buffer for Stop Loss beyond zone
+    "confirmation_distance_pct": 1.5 # If price is within 1.5% of entry, status = READY
+}
+
+
+
