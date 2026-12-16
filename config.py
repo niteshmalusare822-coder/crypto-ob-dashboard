@@ -30,14 +30,14 @@ PARAMS = {
     "early_poi": False,
     "fvg_min_size_atr": 0.0,
     "poi_sources": ["ob", "fvg"],
-    "require_ob_fvg_overlap": False,
+    "require_ob_fvg_overlap": True,
     "retest_max_wait": 9,
     "retest_depth": 0.0,
     "confirm_bars": 1,
     "confirm_max_wait": 8,
-    "require_liquidity_sweep": False,
-    "require_structure_confirmation": False,
-    "require_retest": False,
+    "require_liquidity_sweep": True,
+    "require_structure_confirmation": True,
+    "require_retest": True,
 }
 
 # Execution-plan controls (not exchange orders).
