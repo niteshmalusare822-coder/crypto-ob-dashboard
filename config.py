@@ -37,27 +37,19 @@ PARAMS = {
     "confirm_max_wait": 8,
     "require_liquidity_sweep": True,
     "require_structure_confirmation": True,
-    "require_retest": False,
+    "require_retest": True,
 }
 
 TRADE_CONFIG = {
-    # Timeframes
     "entry_timeframe": "5m",
-    "setup_timeframe": "15m", 
+    "setup_timeframe": "15m",
     "bias_timeframe": "1h",
-    
-    # Goldman Rule Settings
-    "risk_percent": 0.01,           # 1% Risk per trade
-    "reward_ratio": 2.0,            # 1:2 Risk to Reward Ratio
-    "default_account_balance": 1000, # Default capital for calculation
-    "buffer_percent": 0.10,         # 10% buffer for Stop Loss beyond zone
-    "confirmation_distance_pct": 1.5, # If price is within 1.5% of entry, status = READY
-    
-    # Other existing settings
+    "risk_percent": 0.01,
+    "reward_ratio": 2.0,
+    "default_account_balance": 1000,
+    "buffer_percent": 0.10,
+    "confirmation_distance_pct": 1.5,
     "near_zone_pct": 0.40,
     "fallback_r": [1.0, 2.0, 3.0],
     "max_targets": 3,
 }
-
-
-
