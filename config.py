@@ -22,7 +22,7 @@ PARAMS = {
     "sweep_window": 24,
     # Entry is calculated from the 5M zone edge, never the 15M midpoint.
     "ob_entry_mode": "zone_edge",
-    "require_ob_sweep": False,
+    "require_ob_sweep": True,
     "require_ob_imbalance": False,
     "imbalance_window": 3,
     "stop_buffer_frac": 0.30,
@@ -37,7 +37,7 @@ PARAMS = {
     "confirm_max_wait": 8,
     "require_liquidity_sweep": True,
     "require_structure_confirmation": True,
-    "require_retest": True,
+    "require_retest": False,
 }
 
 # Execution-plan controls (not exchange orders).
