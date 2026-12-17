@@ -9,25 +9,58 @@ function render() {
   const q = document.getElementById("search").value.trim().toUpperCase();
   const f = id => document.getElementById(id).value;
   const near = document.getElementById("onlynear").checked;
+  
   const list = data.filter(x =>
-    (!q || x.symbol.includes(q)) &&
+    (!q || String(x.symbol || "").includes(q)) &&
     (!f("kind") || x.kind === f("kind")) &&
     (!f("tf") || x.timeframe === f("tf")) &&
     (!f("direction") || x.direction === f("direction")) &&
     (!f("status") || x.status === f("status")) &&
     (!near || x.near));
-  rows.innerHTML = list.length ? list.map(x => `
-    <tr class="${x.in_zone ? "inzone" : ""}">
-      <td>${x.symbol}</td><td>${x.timeframe}</td>
-      <td><span class="pill k-${x.kind.replace("+", "")}">${x.kind}</span></td>
-      <td class="${x.direction}">${x.direction}</td>
-      <td>${px(x.zone_low)}</td><td>${px(x.zone_high)}</td>
-      <td>${px(x.entry)}</td><td>${px(x.stop)}</td><td>${px(x.price)}</td>
-      <td>${x.in_zone ? "IN ZONE" : x.distance_pct + "%"}</td>
-      <td>${x.age_bars}</td>
-      <td><span class="pill">${x.status}${x.retested ? " · retested" : ""}</span></td>
-    </tr>`).join("")
-    : '<tr><td colspan="12">No zones match these filters.</td></tr>';
+
+  rows.innerHTML = list.length ? list.map(x => {
+    // नवीन डेटा फील्ड्स वापरणे
+    const entry = x.entry || (x.trade ? x.trade.entry : null);
+    const sl = x.stop_loss || (x.trade ? x.trade.stop : null);
+    const tp = x.take_profit || (x.trade ? x.trade.targets?.[0]?.price : null);
+    const size = x.position_size || (x.trade ? x.trade.size : null);
+    const status = x.signal_status || (x.trade?.state === "READY" ? "READY" : "WAITING");
+    const message = x.trade_message || (x.trade ? tradeState(x.trade) : "Monitoring...");
+
+    // स्टेटसनुसार क्लास
+    let statusClass = "";
+    if (status === "READY") statusClass = "status-ready";
+    else if (status === "WAITING" || (message && message.includes("WAIT"))) statusClass = "status-waiting";
+
+    return `
+      <tr class="${x.in_zone ? "inzone" : ""}">
+        <td>${x.symbol}</td>
+        <td>${x.timeframe}</td>
+        <td><span class="pill k-${String(x.kind || "").replace("+", "")}">${x.kind || "—"}</span></td>
+        <td class="${x.direction || ""}">${x.direction || "—"}</td>
+        <td>${px(x.zone_low)}</td>
+        <td>${px(x.zone_high)}</td>
+        <!-- नवीन डेटा सेल -->
+        <td class="entry-price">${px(entry)}</td>
+        <td class="stop-loss">${px(sl)}</td>
+        <td class="take-profit">${px(tp)}</td>
+        <td>${px(size)}</td>
+        <td class="${statusClass}"><b>${status}</b></td>
+        <td class="message-cell">${message}</td>
+      </tr>`;
+  }).join("")
+  : '<tr><td colspan="12">No zones match these filters.</td></tr>';
+}
+
+// Helper function for trade state (जर backend मध्ये नसेल तर)
+function tradeState(t) {
+  if (!t) return "WAIT · plan unavailable";
+  if (t.state === "PLANNED") return "PLANNED · Waiting 5M trigger";
+  if (t.state !== "READY") {
+    const blockers = Array.isArray(t.blockers) ? t.blockers.join(", ") : "";
+    return "WAIT" + (blockers ? " · " + blockers : "");
+  }
+  return "READY · " + (t.bias || "1H bias aligned");
 }
 
 async function load() {
@@ -38,13 +71,22 @@ async function load() {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();
     data = j.results || [];
-    document.getElementById("c-active").textContent = j.counts.active;
-    document.getElementById("c-obfvg").textContent = j.counts.ob_fvg;
-    document.getElementById("c-near").textContent = j.counts.near;
+    
+    const counts = j.counts || {};
+    document.getElementById("c-active").textContent = counts.active ?? "—";
+    document.getElementById("c-obfvg").textContent = counts.ob_fvg ?? "—";
+    document.getElementById("c-near").textContent = counts.near ?? "—";
+    
+    // Ready count calculation
+    const readyCount = data.filter(x => x.timeframe === "15m" && x.trade && x.trade.state === "READY").length;
+    document.getElementById("c-ready").textContent = readyCount;
+
     document.getElementById("updated").textContent = j.updated_at
       ? new Date(j.updated_at).toLocaleTimeString() : "scanning…";
+      
     health.textContent = j.warming ? "First scan running…"
       : (j.errors && j.errors.length ? `Partial · ${j.errors.length} data errors` : "Online");
+      
     render();
     if (j.warming) setTimeout(load, 5000);
   } catch (e) {
