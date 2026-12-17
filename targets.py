@@ -225,65 +225,46 @@ def build_trade_plans(rows, trade_config=None):
 
 
 def attach_trade_plans(zones, config):
+    """
+    प्रत्येक झोनसाठी Entry, SL, TP काढते.
+    फक्त सिग्नल्स दाखवण्यासाठी - ऑटो ट्रेडिंग नाही.
+    """
     if not zones:
         return []
-
-    risk_pct = config.get("risk_percent", 0.01)
-    rr_ratio = config.get("reward_ratio", 2.0)
-    buffer_pct = config.get("buffer_percent", 0.10)
-    default_balance = config.get("default_account_balance", 1000)
 
     enhanced_zones = []
 
     for zone in zones:
         direction = zone.get("direction")
-        high = zone.get("high")
-        low = zone.get("low")
-        current_price = zone.get("current_price", 0)
-        signal_status = zone.get("signal_status", "WAITING")
-
+        high = zone.get("zone_high")
+        low = zone.get("zone_low")
+        
+        # जर आवश्यक डेटा नसेल तर स्किप करा
         if not direction or high is None or low is None:
             continue
 
-        # Entry Price (Zone Midpoint)
+        # 1. Entry Price (Zone च्या मध्यभागी)
         entry_price = (high + low) / 2
 
-        # Stop Loss Calculation
+        # 2. Stop Loss Calculation (Zone च्या बाहेर 10% buffer)
         zone_height = high - low
-        buffer = zone_height * buffer_pct
+        buffer = zone_height * 0.10  # 10% buffer
         
         if direction == "BULLISH":
             stop_loss = low - buffer
-            risk_per_unit = entry_price - stop_loss
-        else:
+        else:  # BEARISH
             stop_loss = high + buffer
-            risk_per_unit = stop_loss - entry_price
 
-        if risk_per_unit <= 0:
-            continue
-
-        # Take Profit (1:2 Ratio)
-        take_profit = entry_price + (risk_per_unit * rr_ratio) if direction == "BULLISH" else entry_price - (risk_per_unit * rr_ratio)
-
-        # Position Sizing (1% Risk Rule)
-        risk_amount = default_balance * risk_pct
-        position_size = risk_amount / risk_per_unit
+        # 3. Take Profit (1:2 Risk-Reward Ratio)
+        risk = abs(entry_price - stop_loss)
+        take_profit = entry_price + (risk * 2) if direction == "BULLISH" else entry_price - (risk * 2)
 
         # झोनमध्ये नवीन डेटा ॲड करा
         zone["entry"] = round(entry_price, 2)
         zone["stop_loss"] = round(stop_loss, 2)
         zone["take_profit"] = round(take_profit, 2)
-        zone["position_size"] = round(position_size, 4)
-        zone["risk_amount_usd"] = round(risk_amount, 2)
-        zone["rr_ratio"] = f"1:{int(rr_ratio)}"
-        
-        # Status based message
-        if signal_status == "READY":
-            zone["trade_message"] = "✅ READY FOR ENTRY - 5M Confirmed"
-        elif signal_status == "WAITING_5M_CONFIRMATION":
-            zone["trade_message"] = "⏳ WAITING - Need 5M Confirmation"
-        else:
-            zone["trade_message"] = "📊 MONITORING"
+        zone["rr_ratio"] = "1:2"
+        zone["signal_type"] = "MANUAL_SIGNAL"  # हे दर्शविते की हे मॅन्युअल ट्रेडिंगसाठी आहे
         
         enhanced_zones.append(zone)
 
