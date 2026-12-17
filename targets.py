@@ -139,6 +139,9 @@ def build_trade_plans(rows, trade_config=None):
 
             candidates = [r for r in triggers
                           if r.get("direction") == setup.get("direction")
+                          and bool(r.get("tf_validation"))
+                          and bool(r.get("structure_confirmed"))
+                          and bool(r.get("retest_confirmed"))
                           and _near_setup_price(r, setup, near_pct)]
             candidates.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
             trigger = candidates[0] if candidates else None
@@ -226,46 +229,30 @@ def build_trade_plans(rows, trade_config=None):
 
 def attach_trade_plans(zones, config):
     """
-    प्रत्येक झोनसाठी Entry, SL, TP काढते.
-    फक्त सिग्नल्स दाखवण्यासाठी - ऑटो ट्रेडिंग नाही.
+    Attach a 1H-bias / 15M-setup / 5M-confirmation plan to each 15M setup.
+    Keep every detected zone in the API response. No orders are placed.
     """
     if not zones:
         return []
 
-    enhanced_zones = []
-
+    plans = build_trade_plans(zones, config)
+    enhanced = []
     for zone in zones:
-        direction = zone.get("direction")
-        high = zone.get("zone_high")
-        low = zone.get("zone_low")
-        
-        # जर आवश्यक डेटा नसेल तर स्किप करा
-        if not direction or high is None or low is None:
-            continue
-
-        # 1. Entry Price (Zone च्या मध्यभागी)
-        entry_price = (high + low) / 2
-
-        # 2. Stop Loss Calculation (Zone च्या बाहेर 10% buffer)
-        zone_height = high - low
-        buffer = zone_height * 0.10  # 10% buffer
-        
-        if direction == "BULLISH":
-            stop_loss = low - buffer
-        else:  # BEARISH
-            stop_loss = high + buffer
-
-        # 3. Take Profit (1:2 Risk-Reward Ratio)
-        risk = abs(entry_price - stop_loss)
-        take_profit = entry_price + (risk * 2) if direction == "BULLISH" else entry_price - (risk * 2)
-
-        # झोनमध्ये नवीन डेटा ॲड करा
-        zone["entry"] = round(entry_price, 2)
-        zone["stop_loss"] = round(stop_loss, 2)
-        zone["take_profit"] = round(take_profit, 2)
-        zone["rr_ratio"] = "1:2"
-        zone["signal_type"] = "MANUAL_SIGNAL"  # हे दर्शविते की हे मॅन्युअल ट्रेडिंगसाठी आहे
-        
-        enhanced_zones.append(zone)
-
-    return enhanced_zones
+        row = dict(zone)
+        if row.get("timeframe") == "15m":
+            key = (row.get("symbol"), row.get("confirmed_at"))
+            plan = plans.get(key)
+            if plan is not None:
+                row["trade_plan"] = plan
+                # Legacy-friendly aliases for existing dashboard consumers.
+                row["signal_status"] = plan.get("state", "WAIT")
+                row["entry"] = plan.get("entry")
+                row["stop"] = plan.get("stop")
+                row["stop_loss"] = plan.get("stop")
+                targets = plan.get("targets", [])
+                row["targets"] = targets
+                row["take_profit"] = targets[0]["price"] if targets else None
+                row["rr_ratio"] = (f"1:{targets[0]['rr']}" if targets else None)
+                row["signal_type"] = "MANUAL_SIGNAL"
+        enhanced.append(row)
+    return enhanced
