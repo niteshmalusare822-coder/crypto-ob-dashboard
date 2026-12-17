@@ -1,43 +1,50 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Crypto OB + FVG Zones</title>
-  <link rel="stylesheet" href="/static/style.css?v=1">
-</head>
-<body>
-<header>
-  <div>
-    <h1>Crypto OB + FVG Zones</h1>
-    <p>Order Block and Fair Value Gap zones · 1H / 15M · {{ symbols|length }} coins</p>
-  </div>
-  <span id="health">Connecting…</span>
-</header>
-<main>
-  <section class="stats">
-    <div><small>Active zones</small><b id="c-active">—</b></div>
-    <div><small>Active OB + FVG</small><b id="c-obfvg">—</b></div>
-    <div><small>Price in / near zone</small><b id="c-near">—</b></div>
-    <div><small>Updated</small><b id="updated">—</b></div>
-  </section>
-  <section class="toolbar">
-    <input id="search" placeholder="Search coin e.g. BTC">
-    <select id="kind"><option value="">All types</option><option>OB+FVG</option><option>OB</option><option>FVG</option></select>
-    <select id="tf"><option value="">All timeframes</option>{% for t in timeframes %}<option>{{ t }}</option>{% endfor %}</select>
-    <select id="direction"><option value="">Both directions</option><option>BULLISH</option><option>BEARISH</option></select>
-    <select id="status"><option>ACTIVE</option><option value="">All statuses</option><option>MITIGATED</option><option>EXPIRED</option></select>
-    <label class="chk"><input type="checkbox" id="onlynear"> near price only</label>
-    <button id="refresh">Refresh</button>
-  </section>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>Coin</th><th>TF</th><th>Type</th><th>Direction</th><th>Zone low</th><th>Zone high</th><th>Entry (50%)</th><th>Stop</th><th>Price</th><th>Distance</th><th>Age</th><th>Status</th></tr></thead>
-      <tbody id="rows"><tr><td colspan="12">Loading zones…</td></tr></tbody>
-    </table>
-  </div>
-  <p class="note">Zones are detected from closed public candles. A zone is a point of interest, not a trade instruction, and no orders are placed. "Entry" is the middle of the zone and "Stop" sits beyond the zone wick; both are planning levels only.</p>
-</main>
-<script src="/static/app.js?v=1"></script>
-</body>
-</html>
+:root{color-scheme:dark;font-family:Inter,system-ui,Arial;background:#0b1020;color:#e8edf8}
+*{box-sizing:border-box}body{margin:0}
+header{padding:28px 5vw;background:#111a30;border-bottom:1px solid #26334e;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:28px}header p,.note{color:#9eacc5}
+main{padding:28px 5vw}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.stats div{background:#141f36;border:1px solid #26334e;border-radius:12px;padding:18px}
+.stats small{display:block;color:#9eacc5}.stats b{display:block;font-size:25px;margin-top:8px}
+.toolbar{display:flex;gap:10px;margin:24px 0;flex-wrap:wrap}
+.toolbar input,.toolbar select,.toolbar button{background:#141f36;color:#e8edf8;border:1px solid #344361;border-radius:8px;padding:11px}
+.toolbar input{flex:1}
+.toolbar button{cursor:pointer}
+.chk{display:flex;align-items:center;gap:6px;color:#9eacc5;font-size:14px}
+.chk input{padding:0}
+.table-wrap{overflow:auto;background:#111a30;border:1px solid #26334e;border-radius:12px}
+table{width:100%;border-collapse:collapse;min-width:980px}
+th,td{text-align:left;padding:13px 15px;border-bottom:1px solid #26334e;font-size:14px}
+th{color:#9eacc5;font-weight:600}
+.pill{padding:4px 8px;border-radius:20px;background:#29344c}
+.BULLISH{color:#5ee0a0}.BEARISH{color:#ff8585}
+.note{font-size:12px;margin-top:18px;line-height:1.6}
+tr.inzone td{background:#17283f}
+.k-OBFVG{background:#1d4d3a;color:#8ff0bf}.k-OB{background:#2a3a5e}.k-FVG{background:#4a3a1d;color:#f0cf8f}
+
+/* --- NEW STYLES FOR ENTRY/SL/TP AND STATUS (ADDED HERE) --- */
+.entry-price { color: #4da6ff; font-weight: bold; }
+.stop-loss { color: #ff6b6b; font-weight: bold; }
+.take-profit { color: #5ee0a0; font-weight: bold; }
+.message-cell { color: #9eacc5; font-size: 11px; max-width: 200px; white-space: normal; line-height: 1.4; }
+
+.status-ready { 
+  background-color: rgba(94, 224, 160, 0.2); 
+  color: #5ee0a0; 
+  border: 1px solid #5ee0a0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+}
+.status-waiting { 
+  background-color: rgba(255, 196, 87, 0.2); 
+  color: #ffc457; 
+  border: 1px solid #ffc457;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+@media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}.toolbar{flex-wrap:wrap}.toolbar input{flex-basis:100%}header{align-items:flex-start;gap:12px;flex-direction:column}}
