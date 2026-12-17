@@ -1,4 +1,4 @@
-"""scanner.py — closed-candle multi-timeframe zone scan and 5M trade plans."""
+"""Closed-candle multi-timeframe zone scan and 5M trade plans."""
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +26,7 @@ def fetch_closed(symbol, timeframe):
             df, meta = D.fetch_ohlcv_history(
                 venue, symbol, timeframe, C.BARS[timeframe])
         except Exception as exc:
-            last_error = f"{venue}: {type(exc).__name__}"
+            last_error = f"{venue}: {type(exc).__name__}: {str(exc)[:120]}"
             continue
         if df is None or len(df) < MIN_BARS.get(timeframe, 100):
             last_error = f"{venue}: {(meta or {}).get('error', 'too few bars')}"
@@ -49,67 +49,34 @@ def scan_one(job):
         row["source"] = venue
     return job, found, venue
 
-def validate_entry_on_5m(symbol, zone_15m):
-    """5M वर Structure Confirmation आणि Retest चेक करते"""
-    # 5M डेटा आणा
-    df_5m, _ = fetch_closed(symbol, "5m")
-    
-    # Zone च्या जवळ प्राईस आहे का ते पहा
-    entry_price = (zone_15m['high'] + zone_15m['low']) / 2
-    
-    # 5M वर CHoCH/MSS शोधा
-    choch_detected = detect_choch(df_5m, zone_15m['direction'])
-    
-    # 5M वर Retest झाले आहे का ते पहा
-    retest_confirmed = check_retest(df_5m, entry_price)
-    
-    return choch_detected and retest_confirmed
 
 def scan_all():
     started = time.time()
     jobs = [(s, tf) for s in C.SYMBOLS for tf in C.TIMEFRAMES]
     zones, errors, sources = [], [], {}
-    
-    # सध्याच्या किंमतींचा डेटाबेस तयार करा
-    current_prices = {}
-    for symbol in C.SYMBOLS:
-        try:
-            df, _ = D.fetch_ohlcv_history("coindcx", symbol, "5m", 1) 
-            if df is not None and len(df) > 0:
-                current_prices[symbol] = df['close'].iloc[-1]
-        except:
-            current_prices[symbol] = 0
 
+    # Fetch each symbol/timeframe once. The 5M confirmation is calculated by
+    # zones.validate_timeframe_rules and consumed by targets.build_trade_plans.
     with ThreadPoolExecutor(max_workers=C.FETCH_WORKERS) as pool:
         futures = [(job, pool.submit(scan_one, job)) for job in jobs]
         for job, fut in futures:
             try:
                 _, found, venue = fut.result()
-                
-                # प्रत्येक झोनला current_price ॲड करा
-                symbol = job[0]
-                curr_price = current_prices.get(symbol, 0)
-                
-                for row in found:
-                    row["source"] = venue
-                    row["current_price"] = curr_price
-                    
-                    # जर 15M चा सेटअप असेल तर 5M वर वॅलिडेट करा
-                    if job[1] == "15m":  # फक्त 15M zones साठी
-                        is_valid_5m = validate_entry_on_5m(symbol, row)
-                        row["signal_status"] = "READY" if is_valid_5m else "WAITING_5M_CONFIRMATION"
-                    else:
-                        row["signal_status"] = "NO_5M_CHECK"  # 1H आणि 5M साठी
-                    
                 zones.extend(found)
                 sources[f"{job[0]}/{job[1]}"] = venue
             except Exception as exc:
-                errors.append({"symbol": job[0], "timeframe": job[1],
-                               "error": str(exc)[:200]})
+                errors.append({
+                    "symbol": job[0], "timeframe": job[1],
+                    "error": f"{type(exc).__name__}: {str(exc)}"[:200],
+                })
 
-    # आता targets.py ला कॉल करा
-    zones = T.attach_trade_plans(zones, C.TRADE_CONFIG)
-    
+    # Attach causal 1H bias + 15M setup + 5M confirmation plans.
+    try:
+        zones = T.attach_trade_plans(zones, C.TRADE_CONFIG)
+    except Exception as exc:
+        errors.append({"stage": "trade_plans",
+                       "error": f"{type(exc).__name__}: {str(exc)}"[:200]})
+
     with _lock:
         _state.update({
             "zones": zones, "errors": errors, "sources": sources,
@@ -118,13 +85,16 @@ def scan_all():
             "scans": _state["scans"] + 1,
         })
 
+
 def _loop():
     while True:
         try:
             scan_all()
         except Exception as exc:
             with _lock:
-                _state["errors"] = [{"error": f"scan failed: {exc}"[:200]}]
+                _state["errors"] = [{
+                    "stage": "scan", "error": f"{type(exc).__name__}: {str(exc)}"[:200]
+                }]
         time.sleep(C.REFRESH_SECONDS)
 
 
