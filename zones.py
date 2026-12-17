@@ -469,25 +469,19 @@ KIND_RANK = {"OB+FVG": 0, "OB": 1, "FVG": 2}
 
 
 def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
-    """Detect OB / FVG / OB+FVG zones on one frame and describe each of them.
-
-    df must contain only CLOSED candles. Status is judged as of the close of
-    the last candle:
-      ACTIVE     confirmed, not expired, not fully traded through
-      MITIGATED  price traded fully through the zone
-      EXPIRED    older than max_age bars
-    """
+    """Detect OB / FVG / OB+FVG zones on one frame with timeframe-specific rules."""
+    
     p = {**(p or PARAMS), "tf": timeframe}
     if df is None or len(df) < 60:
         return []
     if timeframe not in TF_MINUTES:
         raise ValueError(f"Unsupported timeframe: {timeframe}")
+    
     setups, _ = find_setups(df, p)
     bar = pd.Timedelta(minutes=TF_MINUTES[timeframe])
     asof = _ts(df["ts"]).iat[-1] + bar
     price = float(df["close"].iat[-1])
-    # A non-positive/non-finite market price cannot produce a meaningful
-    # distance percentage and would otherwise cause division-by-zero/NaN.
+    
     if not np.isfinite(price) or price <= 0:
         return []
     if not np.isfinite(float(near_pct)) or near_pct < 0:
@@ -497,15 +491,14 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
     for s in setups:
         if s.confirmed_ts > asof:
             continue
-        # Resolve zone bounds before calculating status. Referencing top/bottom
-        # before assignment previously raised UnboundLocalError for every setup.
+            
         top, bottom = float(s.zone_top), float(s.zone_bottom)
         if not (np.isfinite(top) and np.isfinite(bottom)):
             continue
-        # Normalize bounds defensively; inside/distance calculations assume
-        # zone_high >= zone_low.
+            
         if top < bottom:
             top, bottom = bottom, top
+            
         bull = (s.side == "bull")
         passed = (price > top) if bull else (price < bottom)
 
@@ -517,8 +510,13 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
             status = "PASSED"
         else:
             status = "ACTIVE"
+            
         inside = bottom <= price <= top
         dist = 0.0 if inside else min(abs(price - top), abs(price - bottom)) / price * 100.0
+        
+        # Timeframe-specific validation
+        validation_result = validate_timeframe_rules(timeframe, s, price, df)
+        
         rows.append({
             "symbol": symbol, "timeframe": timeframe,
             "kind": s.poi_quality,
@@ -537,6 +535,11 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
             "has_fvg": bool(s.has_fvg),
             "swept": bool(s.swept),
             "status": status,
+            # New fields for Professional Workflow
+            "tf_validation": validation_result["valid"],
+            "tf_message": validation_result["message"],
+            "structure_confirmed": validation_result["structure_confirmed"],
+            "retest_confirmed": validation_result["retest_confirmed"],
         })
 
     active = [r for r in rows if r["status"] == "ACTIVE"]
@@ -544,3 +547,80 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
                   key=lambda r: r["confirmed_at"], reverse=True)[:keep_inactive]
     active.sort(key=lambda r: (KIND_RANK[r["kind"]], r["distance_pct"]))
     return active + rest
+
+
+def validate_timeframe_rules(timeframe, setup, current_price, df):
+    """Validate setup based on timeframe-specific rules"""
+    
+    result = {
+        "valid": True,
+        "message": "No specific rules",
+        "structure_confirmed": False,
+        "retest_confirmed": False
+    }
+    
+    if timeframe == "15m":
+        # 15M: Check Liquidity Sweep and OB+FVG overlap
+        if not setup.swept:
+            result["valid"] = False
+            result["message"] = "No liquidity sweep detected"
+        if not setup.has_fvg:
+            result["valid"] = False
+            result["message"] = "No FVG overlap with OB"
+            
+    elif timeframe == "5m":
+        # 5M: Check Structure Confirmation and Retest
+        direction = "bull" if setup.side == "bull" else "bear"
+        
+        # Structure Confirmation (CHoCH/MSS)
+        structure_confirmed = check_structure_confirmation(df, direction)
+        result["structure_confirmed"] = structure_confirmed
+        
+        # Retest Check
+        entry_level = float(setup.entry_level)
+        retest_confirmed = check_retest_confirmation(df, entry_level, direction)
+        result["retest_confirmed"] = retest_confirmed
+        
+        if not structure_confirmed:
+            result["valid"] = False
+            result["message"] = "Structure confirmation missing"
+        elif not retest_confirmed:
+            result["valid"] = False
+            result["message"] = "Retest confirmation missing"
+    
+    return result
+
+
+def check_structure_confirmation(df, direction):
+    """Check for CHoCH/MSS on 5M timeframe"""
+    try:
+        if len(df) < 5:
+            return False
+            
+        last_candles = df.tail(5)
+        
+        if direction == "bull":
+            # Bullish CHoCH: Last candle breaks previous high
+            return last_candles['close'].iloc[-1] > last_candles['high'].iloc[-2]
+        else:
+            # Bearish CHoCH: Last candle breaks previous low
+            return last_candles['close'].iloc[-1] < last_candles['low'].iloc[-2]
+            
+    except Exception:
+        return False
+
+
+def check_retest_confirmation(df, entry_level, direction):
+    """Check if price has retested the zone"""
+    try:
+        last_candles = df.tail(3)
+        
+        if direction == "bull":
+            # Price touched below entry level
+            return min(last_candles['low']) <= entry_level
+        else:
+            # Price touched above entry level
+            return max(last_candles['high']) >= entry_level
+            
+    except Exception:
+        return False
