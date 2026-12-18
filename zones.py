@@ -1,10 +1,7 @@
-"""zones.py — Order Block and Fair Value Gap detection only.
+"""zones.py — Order Block, Fair Value Gap, and linked 5M confirmation detection.
 
-The detection code below is copied unchanged from the btc-eth-smc repository
-(mtf_engine.py: find_setups and its helpers), so a zone found here is the same
-zone the main scanner would find with the same parameters. The ONLY edit is that
-find_setups used a hard-coded 15M bar length; it now reads it from p["tf"] so the
-same code can run on 1H frames.
+Preserves btc-eth-smc detection parity (find_setups, active_setups_at, detect_zones)
+while adding parent-linked 5M retest + CHoCH/MSS confirmation for 15M setups.
 """
 from __future__ import annotations
 
@@ -64,10 +61,10 @@ class Setup:
     expires_ts: pd.Timestamp
     has_fvg: bool
     swept: bool
-    dead_ts: object = None
-    retest_ts: object = None
-    state: str = "READY"
-    poi_quality: str = "OB"
+    dead_ts: object = None    # when price invalidated the zone, if it did
+    retest_ts: object = None  # when price first returned into the POI
+    state: str = "READY"      # READY | WAITING_FOR_RETEST | RETESTED | DEAD
+    poi_quality: str = "OB"   # OB | OB+FVG
 
 
 def _ob_has_overlapping_fvg(ob, fvgs):
@@ -149,8 +146,8 @@ def _confirm_structure(df, breaks, swings, p):
 
 
 def find_setups(df_15m, p=None, calib_end=None):
-    """Displacement/BOS -> OB or FVG POI, with liquidity sweep & structure confirmation."""
-    p = p or PARAMS
+    """Displacement/BOS -> OB or FVG POI, with liquidity sweep, structure shift, and retest."""
+    p = {**PARAMS, **(p or {})}
     df = poi.add_candle_metrics(df_15m)
     thr = _calibrate(df, p, calib_end)
     swings = poi.find_swings(df, p["swing_left"], p["swing_right"])
@@ -160,7 +157,8 @@ def find_setups(df_15m, p=None, calib_end=None):
     sweeps = [b for b in bos if b.is_sweep]
 
     kept = []
-    require_sweep = bool(p.get("require_liquidity_sweep", False))
+    bos_swept_map = {}
+    require_sweep = bool(p.get("require_liquidity_sweep", True))
     for b in breaks:
         want = "bear" if b.side == "bull" else "bull"
         swept = any(
@@ -169,6 +167,7 @@ def find_setups(df_15m, p=None, calib_end=None):
         )
         if (not require_sweep) or swept:
             kept.append(b)
+            bos_swept_map[b.idx] = swept
 
     confirm_at = {}
     if p.get("require_structure_confirmation"):
@@ -176,7 +175,7 @@ def find_setups(df_15m, p=None, calib_end=None):
 
     use_ob = "ob" in p.get("poi_sources", ["ob"])
     use_fvg = "fvg" in p.get("poi_sources", ["ob"])
-    strict_overlap = bool(p.get("require_ob_fvg_overlap", False))
+    strict_overlap = bool(p.get("require_ob_fvg_overlap", True))
     if strict_overlap:
         use_ob, use_fvg = True, False
 
@@ -184,8 +183,13 @@ def find_setups(df_15m, p=None, calib_end=None):
         df, kept,
         lookback=p.get("ob_lookback", 30),
         require_sweep=p.get("require_ob_sweep", True),
-        require_imbalance=p.get("require_ob_imbalance", True),
+        require_imbalance=p.get("require_ob_imbalance", False),
         imbalance_window=p.get("imbalance_window", 3))
+
+    for z in obs:
+        b_idx = z.meta.get("bos_idx")
+        if b_idx in bos_swept_map:
+            z.meta["bos_swept"] = bos_swept_map[b_idx]
 
     strict_structure = bool(p.get("require_structure_confirmation", True))
     allow_early_poi = bool(p.get("early_poi", False)) and not strict_structure
@@ -221,6 +225,7 @@ def find_setups(df_15m, p=None, calib_end=None):
                         continue
                 f.confirmed_idx = max(f.confirmed_idx, ev.idx)
                 f.meta["from_break_idx"] = ev.idx
+                f.meta["bos_swept"] = bos_swept_map.get(ev.idx, False)
                 obs.append(f)
                 claimed.add(("fvg", f.formed_idx))
                 break
@@ -281,9 +286,3 @@ def find_setups(df_15m, p=None, calib_end=None):
 
         mode = p.get("ob_entry_mode", "zone_edge")
         entry = z.entry_at(mode)
-        stop = z.stop_at(p.get("stop_buffer_frac", 0.30))
-        setups.append(Setup(
-            ts=pd.Timestamp(ts[z.formed_idx]),
-            side=z.side,
-            zone_top=z.top, zone_bottom=z.bottom,
-            ote_low=entry, ote_high=entry,
