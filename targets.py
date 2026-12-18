@@ -106,48 +106,64 @@ def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
 def build_trade_plans(rows, trade_config=None):
     """Return one plan per active 15M setup, keyed by symbol + confirmed_at."""
     cfg = trade_config or {}
+    
+    # --- येथे Config वापरणे सुरू करा ---
+    # जर config.py मध्ये False असेल, तर हे चेक स्किप होतील
+    require_structure = bool(cfg.get("require_structure_confirmation", True))
+    require_retest = bool(cfg.get("require_retest", True))
+    # -------------------------------
+
     near_pct = float(cfg.get("near_zone_pct", 0.15))
     fallback_r = cfg.get("fallback_r", [1.0, 2.0, 3.0])
     max_targets = int(cfg.get("max_targets", 3))
+    
     by_symbol_tf = {}
     for row in rows:
         by_symbol_tf.setdefault((row.get("symbol"), row.get("timeframe")), []).append(row)
-
+    
     plans = {}
     symbols = sorted({r.get("symbol") for r in rows if r.get("symbol")})
+    
     for symbol in symbols:
         setups = [r for r in by_symbol_tf.get((symbol, "15m"), []) if _valid_zone(r)]
         htf = [r for r in by_symbol_tf.get((symbol, "1h"), []) if _valid_zone(r)]
         triggers = [r for r in by_symbol_tf.get((symbol, "5m"), []) if _valid_zone(r)]
         all_zones = htf + [r for r in by_symbol_tf.get((symbol, "15m"), []) if _valid_zone(r)]
-
-        # Latest active 1H zone defines bias. Conflicting active 1H zones => WAIT.
+        
+        # Latest active 1H zone defines bias.
         htf.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
         bias_dirs = {r.get("direction") for r in htf[:3]}
         bias = htf[0].get("direction") if htf else None
         bias_conflict = len(bias_dirs) > 1
-
+        
         for setup in setups:
             side = _direction(setup)
             blockers = []
+            
             if not bias:
                 blockers.append("NO_1H_BIAS")
             elif bias_conflict:
                 blockers.append("HTF_CONFLICT")
             elif bias != setup.get("direction"):
                 blockers.append("SETUP_AGAINST_1H_BIAS")
-
+            
+            # --- येथे Logic बदलले आहे (Config नुसार) ---
             candidates = [r for r in triggers
                           if r.get("direction") == setup.get("direction")
                           and bool(r.get("tf_validation"))
-                          and bool(r.get("structure_confirmed"))
-                          and bool(r.get("retest_confirmed"))
+                          # जर require_structure=False असेल, तर हा भाग स्किप होईल
+                          and (not require_structure or bool(r.get("structure_confirmed")))
+                          # जर require_retest=False असेल, तर हा भाग स्किप होईल
+                          and (not require_retest or bool(r.get("retest_confirmed")))
                           and _near_setup_price(r, setup, near_pct)]
+            # -----------------------------------------
+            
             candidates.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
             trigger = candidates[0] if candidates else None
+            
             if not trigger:
                 blockers.append("WAITING_5M_CONFIRMATION")
-
+            
             plan = {
                 "state": "WAIT",
                 "side": side,
@@ -161,15 +177,16 @@ def build_trade_plans(rows, trade_config=None):
                 "trigger_confirmed_at": trigger.get("confirmed_at") if trigger else None,
                 "entry_source": "5M zone edge",
             }
-
+            
             # 15M setup levels are informational until a valid 5M trigger appears.
-            # Missing 5M confirmation must not hide an otherwise valid PLANNED setup.
             pe = setup.get("entry")
             ps = setup.get("stop")
             planned_valid = False
+            
             if _finite_positive(pe) and _finite_positive(ps):
                 pe, ps = float(pe), float(ps)
                 planned_risk_ok = ps < pe if side == "BUY" else ps > pe
+                
                 if planned_risk_ok:
                     pt, pm = _hybrid_targets(
                         side, pe, ps, all_zones, fallback_r, max_targets
@@ -186,24 +203,26 @@ def build_trade_plans(rows, trade_config=None):
                     plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
             else:
                 plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
-
+            
             # Ignore only the missing-trigger blocker when deciding whether the
             # 1H bias permits planning. HTF/setup conflicts always remain WAIT.
             bias_blockers = [
                 b for b in blockers if b != "WAITING_5M_CONFIRMATION"
             ]
-
+            
             if bias_blockers:
                 plan["state"] = "WAIT"
             elif trigger:
                 entry = trigger.get("entry")
                 stop = trigger.get("stop")
+                
                 if not (_finite_positive(entry) and _finite_positive(stop)):
                     plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
                     plan["state"] = "PLANNED" if planned_valid else "WAIT"
                 else:
                     entry, stop = float(entry), float(stop)
                     correct_risk = stop < entry if side == "BUY" else stop > entry
+                    
                     if not correct_risk:
                         plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
                         plan["state"] = "PLANNED" if planned_valid else "WAIT"
@@ -221,9 +240,10 @@ def build_trade_plans(rows, trade_config=None):
                         })
             else:
                 plan["state"] = "PLANNED" if planned_valid else "WAIT"
-
+            
             key = (symbol, setup.get("confirmed_at"))
             plans[key] = plan
+    
     return plans
 
 
