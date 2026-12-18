@@ -20,7 +20,7 @@ PARAMS = {
     "calib_window": 500,
     "max_age": int(os.environ.get("MAX_AGE_BARS", 24)),
     "sweep_window": 24,
-    # Entry is calculated from the 5M zone edge, never the 15M midpoint.
+    # Entry is calculated from the zone edge, never the midpoint.
     "ob_entry_mode": "zone_edge",
     "require_ob_sweep": True,
     "require_ob_imbalance": False,
@@ -40,16 +40,15 @@ PARAMS = {
     "require_retest": True,
 }
 
+# Signal-only configuration (no position sizing, capital, or risk gating).
 TRADE_CONFIG = {
     "entry_timeframe": "5m",
     "setup_timeframe": "15m",
     "bias_timeframe": "1h",
-    "risk_percent": 0.01,
-    "reward_ratio": 2.0,
-    "default_account_balance": 1000,
     "buffer_percent": 0.10,
     "confirmation_distance_pct": 1.5,
     "near_zone_pct": 0.40,
     "fallback_r": [1.0, 2.0, 3.0],
     "max_targets": 3,
+    "choch_swing_lookback": 2,
 }
