@@ -36,7 +36,7 @@ PARAMS = {
     "confirm_bars": 1,
     "confirm_max_wait": 8,
     "require_liquidity_sweep": False,
-    "require_structure_confirmation": True,
+    "require_structure_confirmation": False,
     "require_retest": False,
 }
 
