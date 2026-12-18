@@ -13,14 +13,6 @@ FETCH_WORKERS = int(os.environ.get("FETCH_WORKERS", 4))
 KEEP_INACTIVE = 5
 NEAR_PCT = 0.5
 
-# Strict technical confirmation rules (signal accuracy only — never weakened).
-STRICT_CONFIRMATION = {
-    "require_liquidity_sweep": True,
-    "require_structure_confirmation": True,
-    "require_retest": True,
-    "require_ob_fvg_overlap": True,
-}
-
 PARAMS = {
     "swing_left": 2,
     "swing_right": 2,
@@ -28,7 +20,7 @@ PARAMS = {
     "calib_window": 500,
     "max_age": int(os.environ.get("MAX_AGE_BARS", 24)),
     "sweep_window": 24,
-    # Entry is calculated from the zone edge, never the midpoint.
+    # Entry is calculated from the 5M zone edge, never the 15M midpoint.
     "ob_entry_mode": "zone_edge",
     "require_ob_sweep": True,
     "require_ob_imbalance": False,
@@ -45,18 +37,25 @@ PARAMS = {
     "confirm_max_wait": 8,
     "require_liquidity_sweep": True,
     "require_structure_confirmation": True,
-    "require_retest": True,
+    "require_retest": False,
 }
 
-# Pure technical signal parameters (no position sizing, capital, leverage, or risk gating).
 TRADE_CONFIG = {
+    # Timeframes
     "entry_timeframe": "5m",
-    "setup_timeframe": "15m",
+    "setup_timeframe": "15m", 
     "bias_timeframe": "1h",
-    "buffer_percent": 0.10,
+    
+    # Goldman Rule Settings
+    "risk_percent": 0.01,           # 1% Risk per trade
+    "reward_ratio": 2.0,            # 1:2 Risk to Reward Ratio
+    "default_account_balance": 1000, # Default capital for calculation
+    "buffer_percent": 0.10,         # 10% buffer for Stop Loss beyond zone
+    "confirmation_distance_pct": 1.5, # If price is within 1.5% of entry, status = READY
+    
+    # Other existing settings
+    "near_zone_pct": 0.40,
     "fallback_r": [1.0, 2.0, 3.0],
     "max_targets": 3,
-    "5m_swing_left": 2,
-    "5m_swing_right": 2,
-    "5m_max_confirm_bars": 36,
 }
+
