@@ -104,15 +104,13 @@ def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
 
 
 def build_trade_plans(rows, trade_config=None):
-    """Return one plan per active 15M setup, keyed by symbol + confirmed_at."""
+    """Return one plan per active 15M setup with Smart Validation."""
     cfg = trade_config or {}
     
-    # --- येथे Config वापरणे सुरू करा ---
-    # जर config.py मध्ये False असेल, तर हे चेक स्किप होतील
+    # Config सेटिंग्स रीड करा
     require_structure = bool(cfg.get("require_structure_confirmation", True))
     require_retest = bool(cfg.get("require_retest", True))
-    # -------------------------------
-
+    
     near_pct = float(cfg.get("near_zone_pct", 0.15))
     fallback_r = cfg.get("fallback_r", [1.0, 2.0, 3.0])
     max_targets = int(cfg.get("max_targets", 3))
@@ -130,7 +128,7 @@ def build_trade_plans(rows, trade_config=None):
         triggers = [r for r in by_symbol_tf.get((symbol, "5m"), []) if _valid_zone(r)]
         all_zones = htf + [r for r in by_symbol_tf.get((symbol, "15m"), []) if _valid_zone(r)]
         
-        # Latest active 1H zone defines bias.
+        # 1H Bias चेक
         htf.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
         bias_dirs = {r.get("direction") for r in htf[:3]}
         bias = htf[0].get("direction") if htf else None
@@ -147,16 +145,13 @@ def build_trade_plans(rows, trade_config=None):
             elif bias != setup.get("direction"):
                 blockers.append("SETUP_AGAINST_1H_BIAS")
             
-            # --- येथे Logic बदलले आहे (Config नुसार) ---
+            # --- SMART TRIGGER LOGIC ---
+            # आपण फक्त Direction आणि Near Price चेक करूया. 
+            # Structure/Retest ची गरज नसेल तरीही Trigger मिळेल, पण Status वेगळा असेल.
             candidates = [r for r in triggers
                           if r.get("direction") == setup.get("direction")
                           and bool(r.get("tf_validation"))
-                          # जर require_structure=False असेल, तर हा भाग स्किप होईल
-                          and (not require_structure or bool(r.get("structure_confirmed")))
-                          # जर require_retest=False असेल, तर हा भाग स्किप होईल
-                          and (not require_retest or bool(r.get("retest_confirmed")))
                           and _near_setup_price(r, setup, near_pct)]
-            # -----------------------------------------
             
             candidates.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
             trigger = candidates[0] if candidates else None
@@ -178,7 +173,7 @@ def build_trade_plans(rows, trade_config=None):
                 "entry_source": "5M zone edge",
             }
             
-            # 15M setup levels are informational until a valid 5M trigger appears.
+            # 15M Setup Levels (PLANNED)
             pe = setup.get("entry")
             ps = setup.get("stop")
             planned_valid = False
@@ -188,9 +183,7 @@ def build_trade_plans(rows, trade_config=None):
                 planned_risk_ok = ps < pe if side == "BUY" else ps > pe
                 
                 if planned_risk_ok:
-                    pt, pm = _hybrid_targets(
-                        side, pe, ps, all_zones, fallback_r, max_targets
-                    )
+                    pt, pm = _hybrid_targets(side, pe, ps, all_zones, fallback_r, max_targets)
                     plan.update({
                         "entry": round(pe, 10),
                         "stop": round(ps, 10),
@@ -204,14 +197,13 @@ def build_trade_plans(rows, trade_config=None):
             else:
                 plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
             
-            # Ignore only the missing-trigger blocker when deciding whether the
-            # 1H bias permits planning. HTF/setup conflicts always remain WAIT.
-            bias_blockers = [
-                b for b in blockers if b != "WAITING_5M_CONFIRMATION"
-            ]
+            # --- STATUS DECISION LOGIC (येथे मुख्य बदल आहे) ---
+            bias_blockers = [b for b in blockers if b != "WAITING_5M_CONFIRMATION"]
             
             if bias_blockers:
+                # 1H Bias किंवा Direction चुकीचा असेल -> WAIT
                 plan["state"] = "WAIT"
+            
             elif trigger:
                 entry = trigger.get("entry")
                 stop = trigger.get("stop")
@@ -227,17 +219,37 @@ def build_trade_plans(rows, trade_config=None):
                         plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
                         plan["state"] = "PLANNED" if planned_valid else "WAIT"
                     else:
-                        targets, method = _hybrid_targets(
-                            side, entry, stop, all_zones, fallback_r, max_targets
-                        )
-                        plan.update({
-                            "state": "READY",
-                            "entry": round(entry, 10),
-                            "stop": round(stop, 10),
-                            "targets": targets,
-                            "target_method": method,
-                            "entry_source": "5M zone edge",
-                        })
+                        # Structure/Retest चेक करा (Optional)
+                        is_struct_conf = bool(trigger.get("structure_confirmed", False))
+                        is_retest_conf = bool(trigger.get("retest_confirmed", False))
+                        
+                        targets, method = _hybrid_targets(side, entry, stop, all_zones, fallback_r, max_targets)
+                        
+                        # जर Structure आणि Retest दोन्ही असतील -> READY (Best Signal)
+                        if is_struct_conf and is_retest_conf:
+                            plan.update({
+                                "state": "READY",
+                                "entry": round(entry, 10),
+                                "stop": round(stop, 10),
+                                "targets": targets,
+                                "target_method": method,
+                                "entry_source": "5M zone edge (CONFIRMED)",
+                            })
+                        # जर फक्त एक असेल किंवा काहीही नसेल पण Zone Strong असेल -> PLANNED (Good Signal)
+                        else:
+                            plan.update({
+                                "state": "PLANNED",  # READY ऐवजी PLANNED दाखवूया जेणेकरून तुला कळेल की हे थोडे Risky आहे
+                                "entry": round(entry, 10),
+                                "stop": round(stop, 10),
+                                "targets": targets,
+                                "target_method": method,
+                                "entry_source": "5M zone edge (UNCONFIRMED)",
+                            })
+                            # Message जोडा
+                            if not is_struct_conf:
+                                plan["blockers"].append("No Structure Break (Wait for confirmation)")
+                            if not is_retest_conf:
+                                plan["blockers"].append("No Retest yet")
             else:
                 plan["state"] = "PLANNED" if planned_valid else "WAIT"
             
