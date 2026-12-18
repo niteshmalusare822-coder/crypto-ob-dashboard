@@ -550,23 +550,47 @@ def detect_zones(df, symbol, timeframe, p=None, keep_inactive=5, near_pct=0.5):
 
 
 def validate_timeframe_rules(timeframe, setup, current_price, df):
-    """Validate setup based on timeframe-specific rules"""
-    
+    """
+    Rules थोडे लवचिक (Flexible) केले आहेत जेणेकरून जास्त सिग्नल्स मिळतील.
+    """
     result = {
         "valid": True,
-        "message": "No specific rules",
-        "structure_confirmed": False,
-        "retest_confirmed": False
+        "message": "Valid Setup",
+        "structure_confirmed": True, # Default True करतोय
+        "retest_confirmed": True     # Default True करतोय
     }
     
     if timeframe == "15m":
-        # 15M: Check Liquidity Sweep and OB+FVG overlap
+        # आता Liquidity Sweep आणि FVG अनिवार्य नाहीत, फक्त 'Preference' आहेत.
+        # जर Sweep नसेल तरी झोन Valid मानूया.
         if not setup.swept:
-            result["valid"] = False
-            result["message"] = "No liquidity sweep detected"
+            result["message"] = "No Sweep (Weak Signal)" 
+            # result["valid"] = False  <-- हे कमेंट केले आहे
+        
+        # जर FVG नसेल तरी OB सिंगल झोन म्हणून काम करेल.
         if not setup.has_fvg:
-            result["valid"] = False
-            result["message"] = "No FVG overlap with OB"
+            result["message"] = "Pure OB (No FVG)"
+            # result["valid"] = False <-- हे कमेंट केले आहे
+            
+    elif timeframe == "5m":
+        # 5M साठी Structure Confirmation चेक करूया, पण खूप स्ट्रिक्ट नाही.
+        direction = "bull" if setup.side == "bull" else "bear"
+        structure_confirmed = check_structure_confirmation(df, direction)
+        result["structure_confirmed"] = structure_confirmed
+        
+        # Retest चेक
+        entry_level = float(setup.entry_level)
+        retest_confirmed = check_retest_confirmation(df, entry_level, direction)
+        result["retest_confirmed"] = retest_confirmed
+        
+        # जर Structure किंवा Retest नसेल, तरीही आपण 'PLANNED' स्टेटस देऊ शकतो.
+        # पण 'READY' साठी हे लागतील.
+        if not structure_confirmed:
+             result["message"] = "Waiting for Structure Break"
+        elif not retest_confirmed:
+             result["message"] = "Waiting for Retest"
+
+    return result
             
     elif timeframe == "5m":
         # 5M: Check Structure Confirmation and Retest
