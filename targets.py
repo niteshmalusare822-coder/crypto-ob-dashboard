@@ -1,14 +1,20 @@
-"""targets.py — causal 1H bias + 15M POI + 5M trigger and hybrid targets.
+---
 
-This module only produces planning levels. It never places orders.
-A 5M trigger is an active, same-direction 5M OB/FVG zone while the latest
-closed 5M price is inside/near the active 15M POI. Entry and SL come from
-that 5M zone. Opposing active 1H/15M zones are preferred targets; missing
-target slots fall back to valid 1R/2R/3R levels.
+#### 3. `targets.py`
+```python
+"""targets.py — causal 1H bias + 15M OB/FVG setup + linked 5M confirmation.
+
+Generates pure technical BUY / SELL / WAIT signals without risk-management,
+position-sizing, leverage, or reward-ratio gating.
 """
 from __future__ import annotations
 
 import math
+
+import numpy as np
+
+import config as C
+import zones as Z
 
 
 def _finite_positive(value):
@@ -27,16 +33,38 @@ def _valid_zone(row):
     return row.get("status") == "ACTIVE"
 
 
-def _near_setup_price(trigger, setup, near_pct):
-    price = trigger.get("price")
-    lo, hi = setup.get("zone_low"), setup.get("zone_high")
-    if not all(_finite_positive(v) for v in (price, lo, hi)):
-        return False
-    if float(lo) <= float(price) <= float(hi):
-        return True
-    distance = min(abs(float(price) - float(lo)),
-                   abs(float(price) - float(hi))) / float(price) * 100.0
-    return distance <= near_pct
+def determine_1h_bias(htf_zones, df_1h=None):
+    """Determine 1H market direction: BULLISH, BEARISH, or NEUTRAL."""
+    active_1h = [r for r in (htf_zones or []) if _valid_zone(r)]
+    active_1h.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
+
+    # Prefer the freshest active OB+FVG zone on 1H, then freshest active 1H zone.
+    ob_fvg_1h = [r for r in active_1h if r.get("kind") == "OB+FVG"]
+    chosen = ob_fvg_1h[0] if ob_fvg_1h else (active_1h[0] if active_1h else None)
+
+    zone_dir = chosen.get("direction") if chosen else None
+
+    # Cross-check with 1H swing market structure when 1H candles are available.
+    struct_dir = None
+    if df_1h is not None and len(df_1h) >= 30:
+        highs = df_1h["high"].to_numpy(dtype=float)
+        lows = df_1h["low"].to_numpy(dtype=float)
+        closes = df_1h["close"].to_numpy(dtype=float)
+        prev_high = float(np.max(highs[-25:-5]))
+        prev_low = float(np.min(lows[-25:-5]))
+        last_close = float(closes[-1])
+        if last_close > prev_high:
+            struct_dir = "BULLISH"
+        elif last_close < prev_low:
+            struct_dir = "BEARISH"
+
+    if zone_dir and struct_dir:
+        return zone_dir if zone_dir == struct_dir else "NEUTRAL"
+    if zone_dir in ("BULLISH", "BEARISH"):
+        return zone_dir
+    if struct_dir in ("BULLISH", "BEARISH"):
+        return struct_dir
+    return "NEUTRAL"
 
 
 def _opposing_zone_level(row, side, entry):
@@ -53,10 +81,12 @@ def _opposing_zone_level(row, side, entry):
 
 
 def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
+    """Compute informational technical reference targets (never used to block signals)."""
     risk = abs(entry - stop)
     stop_is_valid = (stop < entry) if side == "BUY" else (stop > entry)
     if not _finite_positive(risk) or not stop_is_valid:
-        return [], "INVALID_RISK"
+        return [], "REFERENCE_ONLY"
+
     opposing = []
     for row in zones:
         if not _valid_zone(row):
@@ -67,7 +97,6 @@ def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
                 opposing.append((level, f"{row.get('timeframe')} {row.get('kind')}"))
     opposing.sort(key=lambda item: item[0], reverse=(side == "SELL"))
 
-    # Prefer nearest distinct opposing POI targets.
     chosen = []
     for level, source in opposing:
         if not chosen or abs(level - chosen[-1]["price"]) / entry > 1e-8:
@@ -75,7 +104,6 @@ def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
         if len(chosen) >= max_targets:
             break
 
-    # Fill only missing slots with R levels that extend beyond the last target.
     for r in fallback_r:
         level = entry + risk * float(r) if side == "BUY" else entry - risk * float(r)
         if side == "BUY" and level <= entry:
@@ -90,25 +118,37 @@ def _hybrid_targets(side, entry, stop, zones, fallback_r, max_targets):
         if len(chosen) >= max_targets:
             break
 
-    # Validate strict directional ordering; do not publish malformed targets.
     valid = []
     last = entry
     for item in chosen:
         level = item["price"]
         if (side == "BUY" and level > last) or (side == "SELL" and level < last):
             rr = abs(level - entry) / risk
-            valid.append({"price": round(level, 10), "source": item["source"],
-                          "rr": round(rr, 2)})
+            valid.append({
+                "price": round(level, 10),
+                "source": item["source"],
+                "rr": round(rr, 2),
+            })
             last = level
     return valid, "HYBRID"
 
 
-def build_trade_plans(rows, trade_config=None):
-    """Return one plan per active 15M setup, keyed by symbol + confirmed_at."""
+def build_trade_plans(rows, trade_config=None, frames=None):
+    """Evaluate every active 15M setup against 1H bias + linked 5M CHoCH/MSS & retest.
+
+    Final signal is strictly BUY, SELL, or WAIT.
+    Never triggers BUY/SELL on proximity alone or on unlinked 5M zones.
+    """
     cfg = trade_config or {}
-    near_pct = float(cfg.get("near_zone_pct", 0.15))
+    frames = frames or {}
     fallback_r = cfg.get("fallback_r", [1.0, 2.0, 3.0])
     max_targets = int(cfg.get("max_targets", 3))
+
+    require_sweep = bool(C.STRICT_CONFIRMATION["require_liquidity_sweep"])
+    require_overlap = bool(C.STRICT_CONFIRMATION["require_ob_fvg_overlap"])
+    require_struct = bool(C.STRICT_CONFIRMATION["require_structure_confirmation"])
+    require_retest = bool(C.STRICT_CONFIRMATION["require_retest"])
+
     by_symbol_tf = {}
     for row in rows:
         by_symbol_tf.setdefault((row.get("symbol"), row.get("timeframe")), []).append(row)
@@ -118,141 +158,95 @@ def build_trade_plans(rows, trade_config=None):
     for symbol in symbols:
         setups = [r for r in by_symbol_tf.get((symbol, "15m"), []) if _valid_zone(r)]
         htf = [r for r in by_symbol_tf.get((symbol, "1h"), []) if _valid_zone(r)]
-        triggers = [r for r in by_symbol_tf.get((symbol, "5m"), []) if _valid_zone(r)]
-        all_zones = htf + [r for r in by_symbol_tf.get((symbol, "15m"), []) if _valid_zone(r)]
+        all_zones = htf + setups
 
-        # Latest active 1H zone defines bias. Conflicting active 1H zones => WAIT.
-        htf.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
-        bias_dirs = {r.get("direction") for r in htf[:3]}
-        bias = htf[0].get("direction") if htf else None
-        bias_conflict = len(bias_dirs) > 1
+        df_1h = frames.get((symbol, "1h"))
+        df_5m = frames.get((symbol, "5m"))
+        bias = determine_1h_bias(htf, df_1h=df_1h)
 
         for setup in setups:
-            side = _direction(setup)
+            setup_dir = setup.get("direction")  # BULLISH | BEARISH
+            side = _direction(setup)            # BUY | SELL
             blockers = []
-            if not bias:
-                blockers.append("NO_1H_BIAS")
-            elif bias_conflict:
-                blockers.append("HTF_CONFLICT")
-            elif bias != setup.get("direction"):
+
+            # 1. 1H Bias check
+            if bias == "NEUTRAL":
+                blockers.append("NEUTRAL_1H_BIAS")
+            elif bias != setup_dir:
                 blockers.append("SETUP_AGAINST_1H_BIAS")
 
-            candidates = [r for r in triggers
-                          if r.get("direction") == setup.get("direction")
-                          and bool(r.get("tf_validation"))
-                          and bool(r.get("structure_confirmed"))
-                          and bool(r.get("retest_confirmed"))
-                          and _near_setup_price(r, setup, near_pct)]
-            candidates.sort(key=lambda r: r.get("confirmed_at", ""), reverse=True)
-            trigger = candidates[0] if candidates else None
-            if not trigger:
-                blockers.append("WAITING_5M_CONFIRMATION")
+            # 2. 15M Setup quality checks (OB+FVG overlap & liquidity sweep)
+            has_overlap = (setup.get("kind") == "OB+FVG") or bool(setup.get("has_fvg"))
+            has_sweep = bool(setup.get("swept"))
+
+            if require_overlap and not has_overlap:
+                blockers.append("MISSING_15M_OB_FVG_OVERLAP")
+            if require_sweep and not has_sweep:
+                blockers.append("MISSING_LIQUIDITY_SWEEP")
+
+            # 3. Parent-linked 5M confirmation (retest of THIS 15M zone + 5M CHoCH/MSS)
+            confirm_5m = Z.confirm_5m_for_15m_setup(df_5m, setup, cfg)
+            retest_ok = bool(confirm_5m.get("retest_confirmed"))
+            choch_ok = bool(confirm_5m.get("choch_confirmed"))
+            setup_still_valid = bool(confirm_5m.get("valid", True))
+
+            if not setup_still_valid:
+                blockers.append(confirm_5m.get("reason", "SETUP_15M_INVALIDATED"))
+            else:
+                if require_retest and not retest_ok:
+                    blockers.append("WAITING_5M_RETEST")
+                if require_struct and not choch_ok:
+                    blockers.append("WAITING_5M_CHOCH_MSS")
+
+            # Technical reference levels (informational only; never block signals)
+            ref_entry = confirm_5m.get("entry") if confirm_5m.get("confirmed") else setup.get("entry")
+            ref_stop = confirm_5m.get("stop") if confirm_5m.get("confirmed") else setup.get("stop")
+            targets = []
+            target_method = "HYBRID"
+            if _finite_positive(ref_entry) and _finite_positive(ref_stop):
+                ref_entry, ref_stop = float(ref_entry), float(ref_stop)
+                targets, target_method = _hybrid_targets(
+                    side, ref_entry, ref_stop, all_zones, fallback_r, max_targets
+                )
+            else:
+                ref_entry = float(setup["entry"]) if _finite_positive(setup.get("entry")) else None
+                ref_stop = float(setup["stop"]) if _finite_positive(setup.get("stop")) else None
+
+            # Final signal decision: strictly BUY, SELL, or WAIT
+            all_confirmed = (
+                len(blockers) == 0
+                and setup_still_valid
+                and (not require_overlap or has_overlap)
+                and (not require_sweep or has_sweep)
+                and (not require_retest or retest_ok)
+                and (not require_struct or choch_ok)
+                and bias in ("BULLISH", "BEARISH")
+                and bias == setup_dir
+            )
+            final_signal = side if all_confirmed else "WAIT"
 
             plan = {
-                "state": "WAIT",
+                "signal": final_signal,
+                "state": final_signal,
                 "side": side,
                 "bias": bias,
                 "entry_timeframe": "5m",
                 "setup_timeframe": "15m",
-                "entry": None, "stop": None,
-                "targets": [],
+                "entry": round(ref_entry, 10) if ref_entry is not None else None,
+                "stop": round(ref_stop, 10) if ref_stop is not None else None,
+                "targets": targets,
                 "blockers": blockers,
-                "target_method": "HYBRID",
-                "trigger_confirmed_at": trigger.get("confirmed_at") if trigger else None,
-                "entry_source": "5M zone edge",
+                "target_method": target_method,
+                "trigger_confirmed_at": confirm_5m.get("confirmed_at"),
+                "retest_confirmed_at": confirm_5m.get("retest_at"),
+                "checks": {
+                    "bias_1h": bias,
+                    "bias_aligned": bool(bias == setup_dir),
+                    "ob_fvg_overlap": bool(has_overlap),
+                    "liquidity_sweep": bool(has_sweep),
+                    "retest_5m": bool(retest_ok),
+                    "choch_5m": bool(choch_ok),
+                    "setup_valid": bool(setup_still_valid),
+                },
+                "entry_source": "5M CHoCH/MSS + Retest" if all_confirmed else "15M Technical Zone",
             }
-
-            # 15M setup levels are informational until a valid 5M trigger appears.
-            # Missing 5M confirmation must not hide an otherwise valid PLANNED setup.
-            pe = setup.get("entry")
-            ps = setup.get("stop")
-            planned_valid = False
-            if _finite_positive(pe) and _finite_positive(ps):
-                pe, ps = float(pe), float(ps)
-                planned_risk_ok = ps < pe if side == "BUY" else ps > pe
-                if planned_risk_ok:
-                    pt, pm = _hybrid_targets(
-                        side, pe, ps, all_zones, fallback_r, max_targets
-                    )
-                    plan.update({
-                        "entry": round(pe, 10),
-                        "stop": round(ps, 10),
-                        "targets": pt,
-                        "target_method": pm,
-                        "entry_source": "15M zone edge (PLANNED)",
-                    })
-                    planned_valid = True
-                else:
-                    plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
-            else:
-                plan["blockers"].append("INVALID_15M_ENTRY_OR_SL")
-
-            # Ignore only the missing-trigger blocker when deciding whether the
-            # 1H bias permits planning. HTF/setup conflicts always remain WAIT.
-            bias_blockers = [
-                b for b in blockers if b != "WAITING_5M_CONFIRMATION"
-            ]
-
-            if bias_blockers:
-                plan["state"] = "WAIT"
-            elif trigger:
-                entry = trigger.get("entry")
-                stop = trigger.get("stop")
-                if not (_finite_positive(entry) and _finite_positive(stop)):
-                    plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
-                    plan["state"] = "PLANNED" if planned_valid else "WAIT"
-                else:
-                    entry, stop = float(entry), float(stop)
-                    correct_risk = stop < entry if side == "BUY" else stop > entry
-                    if not correct_risk:
-                        plan["blockers"].append("INVALID_5M_ENTRY_OR_SL")
-                        plan["state"] = "PLANNED" if planned_valid else "WAIT"
-                    else:
-                        targets, method = _hybrid_targets(
-                            side, entry, stop, all_zones, fallback_r, max_targets
-                        )
-                        plan.update({
-                            "state": "READY",
-                            "entry": round(entry, 10),
-                            "stop": round(stop, 10),
-                            "targets": targets,
-                            "target_method": method,
-                            "entry_source": "5M zone edge",
-                        })
-            else:
-                plan["state"] = "PLANNED" if planned_valid else "WAIT"
-
-            key = (symbol, setup.get("confirmed_at"))
-            plans[key] = plan
-    return plans
-
-
-def attach_trade_plans(zones, config):
-    """
-    Attach a 1H-bias / 15M-setup / 5M-confirmation plan to each 15M setup.
-    Keep every detected zone in the API response. No orders are placed.
-    """
-    if not zones:
-        return []
-
-    plans = build_trade_plans(zones, config)
-    enhanced = []
-    for zone in zones:
-        row = dict(zone)
-        if row.get("timeframe") == "15m":
-            key = (row.get("symbol"), row.get("confirmed_at"))
-            plan = plans.get(key)
-            if plan is not None:
-                row["trade_plan"] = plan
-                # Legacy-friendly aliases for existing dashboard consumers.
-                row["signal_status"] = plan.get("state", "WAIT")
-                row["entry"] = plan.get("entry")
-                row["stop"] = plan.get("stop")
-                row["stop_loss"] = plan.get("stop")
-                targets = plan.get("targets", [])
-                row["targets"] = targets
-                row["take_profit"] = targets[0]["price"] if targets else None
-                row["rr_ratio"] = (f"1:{targets[0]['rr']}" if targets else None)
-                row["signal_type"] = "MANUAL_SIGNAL"
-        enhanced.append(row)
-    return enhanced
