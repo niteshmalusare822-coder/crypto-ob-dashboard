@@ -24,6 +24,7 @@ def post_worker_init(worker):
 
 def _json_safe(value):
     """Convert NumPy/Pandas scalars and nested containers to stdlib JSON types."""
+    # numpy.bool_ is not a Python bool and Flask's JSON provider rejects it.
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     if hasattr(value, "item"):
@@ -35,6 +36,7 @@ def _json_safe(value):
         return {str(k): _json_safe(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_json_safe(v) for v in value]
+    # pandas Timestamp / numpy datetime-like values should be serialized as text.
     if hasattr(value, "isoformat"):
         try:
             return value.isoformat()
@@ -48,7 +50,6 @@ def _filtered(rows):
     tf = request.args.get("tf", "").lower()
     status = request.args.get("status", "").upper()
     direction = request.args.get("direction", "").upper()
-    signal = request.args.get("signal", "").upper()
     out = []
     for r in rows:
         if kind and r.get("kind") != kind:
@@ -58,8 +59,6 @@ def _filtered(rows):
         if status and r.get("status") != status:
             continue
         if direction and r.get("direction") != direction:
-            continue
-        if signal and r.get("signal", "").upper() != signal:
             continue
         out.append(r)
     return out
@@ -84,21 +83,11 @@ def style_css():
 @app.get("/api/health")
 def health():
     snap = scanner.snapshot()
-    signals = snap.get("signals", [])
     return jsonify(_json_safe({
-        "status": "ok",
-        "service": "crypto-ob-dashboard",
-        "timeframes": C.TIMEFRAMES,
-        "symbols": len(C.SYMBOLS),
-        "scans": snap["scans"],
-        "updated_at": snap["updated_at"],
-        "scan_seconds": snap["scan_seconds"],
-        "errors": len(snap["errors"]),
-        "signal_counts": {
-            "buy": sum(s.get("signal") == "BUY" for s in signals),
-            "sell": sum(s.get("signal") == "SELL" for s in signals),
-            "wait": sum(s.get("signal") == "WAIT" for s in signals),
-        },
+        "status": "ok", "service": "crypto-ob-dashboard",
+        "timeframes": C.TIMEFRAMES, "symbols": len(C.SYMBOLS),
+        "scans": snap["scans"], "updated_at": snap["updated_at"],
+        "scan_seconds": snap["scan_seconds"], "errors": len(snap["errors"]),
     }))
 
 
@@ -106,24 +95,17 @@ def health():
 def zones():
     snap = scanner.snapshot()
     all_rows = snap.get("zones", [])
-    signals = snap.get("signals", [])
     rows = _filtered(all_rows)
     return jsonify(_json_safe({
         "warming": snap["updated_at"] is None,
-        "updated_at": snap["updated_at"],
-        "scan_seconds": snap["scan_seconds"],
+        "updated_at": snap["updated_at"], "scan_seconds": snap["scan_seconds"],
         "count": len(rows),
         "counts": {
             "active": sum(r.get("status") == "ACTIVE" for r in all_rows),
             "ob_fvg": sum(r.get("status") == "ACTIVE" and r.get("kind") == "OB+FVG" for r in all_rows),
             "near": sum(r.get("status") == "ACTIVE" and bool(r.get("near")) for r in all_rows),
-            "buy": sum(s.get("signal") == "BUY" for s in signals),
-            "sell": sum(s.get("signal") == "SELL" for s in signals),
-            "wait": sum(s.get("signal") == "WAIT" for s in signals),
         },
-        "signals": signals,
-        "results": rows,
-        "errors": snap["errors"],
+        "results": rows, "errors": snap["errors"],
     }))
 
 
@@ -134,16 +116,9 @@ def one_symbol(symbol):
         return jsonify({"error": "Unsupported symbol"}), 404
     snap = scanner.snapshot()
     rows = [r for r in _filtered(snap.get("zones", [])) if r.get("symbol") == base]
-    sym_signal = next((s for s in snap.get("signals", []) if s.get("symbol") == base), None)
-    return jsonify(_json_safe({
-        "symbol": base,
-        "count": len(rows),
-        "signal_summary": sym_signal,
-        "results": rows,
-        "updated_at": snap["updated_at"],
-    }))
+    return jsonify(_json_safe({"symbol": base, "count": len(rows), "results": rows,
+                               "updated_at": snap["updated_at"]}))
 
 
 if __name__ == "__main__":
-    scanner.start_background()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
