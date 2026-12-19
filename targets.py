@@ -267,16 +267,56 @@ def attach_trade_plans(zones, config):
     if not zones:
         return []
 
+    def attach_trade_plans(zones, config):
+    """
+    Attach trade plans to BOTH 15M setups AND 5M triggers directly.
+    This allows seeing signals purely on the 5M timeframe if configured.
+    """
+    if not zones:
+        return []
+
     plans = build_trade_plans(zones, config)
     enhanced = []
+
     for zone in zones:
         row = dict(zone)
-        if row.get("timeframe") == "15m":
+        
+        # आता 15m आणि 5m दोन्ही टाइमफ्रेम्ससाठी प्लॅन जोडूया
+        if row.get("timeframe") in ["15m", "5m"]:
             key = (row.get("symbol"), row.get("confirmed_at"))
             plan = plans.get(key)
+            
+            # जर 5M साठी प्लॅन नसेल (कारण तो फक्त 15M साठी बनतो), तर 5M स्वतःचा प्लॅन बनवूया
+            if plan is None and row.get("timeframe") == "5m":
+                # 5M साठी स्वतंत्र प्लॅन तयार करणे (Simplified Logic)
+                side = "BUY" if row.get("direction") == "BULLISH" else "SELL"
+                entry = float(row.get("entry"))
+                stop = float(row.get("stop"))
+                
+                # Basic Validation
+                if _finite_positive(entry) and _finite_positive(stop):
+                    risk_ok = (stop < entry) if side == "BUY" else (stop > entry)
+                    if risk_ok:
+                        # Simple targets for 5M direct signal
+                        risk = abs(entry - stop)
+                        targets = [
+                            {"price": round(entry + risk * 1.5 if side == "BUY" else entry - risk * 1.5, 10), "source": "1.5R", "rr": 1.5},
+                            {"price": round(entry + risk * 2.0 if side == "BUY" else entry - risk * 2.0, 10), "source": "2R", "rr": 2.0},
+                        ]
+                        plan = {
+                            "state": "READY", # Direct 5M signal is considered READY if valid
+                            "side": side,
+                            "bias": "UNKNOWN", # No 1H bias check here
+                            "entry": round(entry, 10),
+                            "stop": round(stop, 10),
+                            "targets": targets,
+                            "blockers": [],
+                            "target_method": "DIRECT_5M",
+                            "entry_source": "5M Zone Edge (Direct)",
+                        }
+
             if plan is not None:
                 row["trade_plan"] = plan
-                # Legacy-friendly aliases for existing dashboard consumers.
                 row["signal_status"] = plan.get("state", "WAIT")
                 row["entry"] = plan.get("entry")
                 row["stop"] = plan.get("stop")
@@ -286,5 +326,7 @@ def attach_trade_plans(zones, config):
                 row["take_profit"] = targets[0]["price"] if targets else None
                 row["rr_ratio"] = (f"1:{targets[0]['rr']}" if targets else None)
                 row["signal_type"] = "MANUAL_SIGNAL"
+        
         enhanced.append(row)
+
     return enhanced
